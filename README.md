@@ -12,7 +12,7 @@ windowed desktop mode, boot/loading splash screens, profiling and streaming
 diagnostics, and a host/target test harness.
 
 The port is still in progress. The upstream reVC README remains in
-[`README.md`](README.md); fork-specific runtime and build options are in
+[`README.upstream.md`](README.upstream.md); fork-specific runtime and build options are in
 [`FUN_WITH_FLAGS.md`](FUN_WITH_FLAGS.md).
 
 ## Requirements

@@ -614,6 +614,9 @@ amigaLogClose(void)
 // volatile so gcc cannot constant-fold the calls, and the build defines
 // -fno-builtin-sinf/-fno-builtin-cosf so it cannot turn them back into
 // builtins either.
+extern "C" void amigaTrigForce(int mode);
+extern "C" int amigaTrigIsHW(void);
+
 static void
 amigaLogFloatLibfix(void)
 {
@@ -632,7 +635,15 @@ amigaLogFloatLibfix(void)
 	} while(0)
 
 	bad[0] = '\0';
+	// Trig back end (FPU FSIN/FCOS/FTAN vs software kernel): auto-detected, or
+	// forced with REVC_TRIG=0 (software) / 1 (FPU instructions).
+	amigaTrigForce(amigaEnvInt("REVC_TRIG", -1, -1, 1));
 	FLCK("sinf", sinf(h), 0.479426f, 0.001f);
+	{ volatile float big = 100.0f; volatile double dbig = 1000.0, dh = 0.5;
+	  FLCK("sinf(100)", sinf(big), -0.506366f, 0.001f);
+	  FLCK("cosf(100)", cosf(big), 0.862319f, 0.001f);
+	  FLCK("sin(1000)", (float)sin(dbig), 0.826880f, 0.001f);
+	  FLCK("tan(0.5)", (float)tan(dh), 0.546302f, 0.001f); }
 	FLCK("cosf", cosf(h), 0.877583f, 0.001f);
 	FLCK("tanf", tanf(h), 0.546302f, 0.001f);
 	FLCK("asinf", asinf(h), 0.523599f, 0.001f);
@@ -672,7 +683,8 @@ amigaLogFloatLibfix(void)
 		              (int)(m * 1000.0f), ex); }
 #undef FLCK
 
-	STARTLOG("float-libfix: %s%s", n ? "MISSING/BROKEN " : "ok", bad);
+	STARTLOG("float-libfix: %s%s (trig=%s)", n ? "MISSING/BROKEN " : "ok", bad,
+	         amigaTrigIsHW() ? "fpu" : "soft");
 }
 
 // Enumerate the global environment (ENV:) and log each variable, so a capture
@@ -1611,7 +1623,11 @@ amigaInputHandlerCode(register struct InputEvent *events __asm("a0"),
 		// Keep the OS pointer still while the game reads relative motion, so
 		// the deltas never stop at a screen edge. Only when the window is
 		// frontmost and the pointer is inside it (same guard as the RTCW/
-		// MorphOS input handler).
+		// MorphOS input handler). FirstScreen is read without LockIBase on
+		// purpose: this runs in input.device's context where Intuition's own
+		// handler (same task, run sequentially) is the only writer, locking
+		// is not allowed here, and a stale pointer read only skips one
+		// suppression step.
 		if(amigaSuppressMouse &&
 		   IntuitionBase != nil &&
 		   win->WScreen == IntuitionBase->FirstScreen &&
@@ -1867,6 +1883,43 @@ AmigaPollEvents(void)
 				amigaWindowClosed = TRUE;
 				RsGlobal.quit = TRUE;
 				break;
+			}
+		}
+	}
+
+	// Reconcile with Intuition's real activation state. The ACTIVE/INACTIVE
+	// messages can be missed (flag assumed 1 at window open although another
+	// window won activation, or a refocus swallowed by the loading screen), and
+	// Intuition only routes RAWKEY to the active window, so the game would sit
+	// there deaf to the keyboard (menu arrows dead).
+	if(win != nil){
+		static int activateRetry = 0;
+		bool active = (win->Flags & WFLG_WINDOWACTIVE) != 0;
+
+		if(active){
+			activateRetry = 0;
+			if(amigaWindowed && !amigaWindowFocused)
+				amigaWindowFocused = 1;
+		}else{
+			if(amigaWindowed && amigaWindowFocused){
+				amigaWindowFocused = 0;
+				amigaReleaseInput();
+			}
+			// Fullscreen has no title bar to click: when our screen is in
+			// front, take the keyboard back ourselves (throttled). Never
+			// steal focus from another window on our own screen (e.g. a
+			// requester): only retake when nothing, or a window on another
+			// screen, is active. IBase fields are read under LockIBase.
+			if(!amigaWindowed && IntuitionBase != nil &&
+			   (++activateRetry % 30) == 1){
+				bool retake;
+				ULONG il = LockIBase(0);
+				struct Window *aw = IntuitionBase->ActiveWindow;
+				retake = win->WScreen == IntuitionBase->FirstScreen &&
+				         (aw == nil || aw->WScreen != win->WScreen);
+				UnlockIBase(il);
+				if(retake)
+					ActivateWindow(win);
 			}
 		}
 	}

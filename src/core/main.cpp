@@ -598,7 +598,11 @@ LoadSplash(const char *name)
 			splash.Delete();
 		if(txd)
 			CTxdStore::RemoveTxd(splashTxdId);
-		CTxdStore::LoadTxd(splashTxdId, filename);
+		if(!CTxdStore::LoadTxd(splashTxdId, filename)){
+			debug("LoadSplash: failed to load %s (is the txd/ directory in the game folder?)\n", filename);
+			CFileMgr::SetDir("");
+			return &splash;
+		}
 		CTxdStore::AddRef(splashTxdId);
 		CTxdStore::PushCurrentTxd();
 		CTxdStore::SetCurrentTxd(splashTxdId);

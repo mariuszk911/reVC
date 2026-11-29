@@ -32,9 +32,159 @@
 
 /* ---- basic ------------------------------------------------------------- */
 float sqrtf(float x)           { return (float)__builtin_sqrt((double)x); }
-float sinf(float x)            { return (float)sin(x); }
-float cosf(float x)            { return (float)cos(x); }
-float tanf(float x)            { return (float)tan(x); }
+/* ---- sin / cos / tan --------------------------------------------------- *
+ * libm881's double sin()/cos()/tan() can route through mathieeedoubtrans on
+ * OS 3.2, which (when 68060.library's fpsp.resource is present, e.g. Amiberry)
+ * switches to a large-argument reduction above ~15*pi that needs 80-bit
+ * precision and returns garbage (-3e12 water-wave heights). So both the double
+ * and the float entry points are defined here and never reach libm881.
+ *
+ * Two back ends, chosen once at first use:
+ *  - HW:   FSIN/FCOS/FTAN in 80-bit extended. Correct for any argument on
+ *          Amiberry (FPSP / native emulation), a single JIT'd op on Emu68, and
+ *          native on 68881/882.
+ *  - SOFT: FSIN/FCOS/FTAN are NOT implemented by the 68040/68060 FPU; they
+ *          trap into 68040.library / 68060.library (FPSP). If that library is
+ *          absent the instruction is a line-F crash, and where present every
+ *          call costs an exception. So when a 040/060 is reported and no
+ *          support library is found we use a pure-arithmetic fdlibm-style
+ *          kernel (FADD/FMUL only, native everywhere) with Cody-Waite
+ *          reduction. Override with amigaTrigForce() (REVC_TRIG=0/1). */
+#include <exec/execbase.h>
+#include <proto/exec.h>
+
+extern struct ExecBase *SysBase;
+
+static int trig_hw = -1;	/* -1 = not probed yet */
+
+static int trig_probe(void)
+{
+	int hw = 1;
+	UWORD a = SysBase->AttnFlags;
+
+	if(a & (AFF_68040 | AFF_68060)){
+		hw = 0;
+		Forbid();
+		if(FindName(&SysBase->LibList, (STRPTR)"68040.library") ||
+		   FindName(&SysBase->LibList, (STRPTR)"68060.library"))
+			hw = 1;
+		Permit();
+	}
+	return hw;
+}
+
+/* mode: -1 auto-detect, 0 force software kernel, 1 force FPU instructions. */
+void amigaTrigForce(int mode)
+{
+	trig_hw = (mode < 0) ? trig_probe() : (mode ? 1 : 0);
+}
+
+int amigaTrigIsHW(void)
+{
+	if(trig_hw < 0)
+		trig_hw = trig_probe();
+	return trig_hw;
+}
+
+static double hw_sin(double x)
+{
+	double r;
+	__asm__("fsin%.x %1,%0" : "=f"(r) : "f"(x));
+	return r;
+}
+static double hw_cos(double x)
+{
+	double r;
+	__asm__("fcos%.x %1,%0" : "=f"(r) : "f"(x));
+	return r;
+}
+static double hw_tan(double x)
+{
+	double r;
+	__asm__("ftan%.x %1,%0" : "=f"(r) : "f"(x));
+	return r;
+}
+
+/* fdlibm __kernel_sin / __kernel_cos, valid for |r| <= pi/4. */
+static double k_sin(double r)
+{
+	double z = r * r;
+	return r + r * z * (-1.66666666666666324348e-01 + z * (8.33333333332248946124e-03 +
+	       z * (-1.98412698298579493134e-04 + z * (2.75573137070700676789e-06 +
+	       z * (-2.50507602534068634195e-08 + z * 1.58969099521155010221e-10)))));
+}
+static double k_cos(double r)
+{
+	double z = r * r;
+	return 1.0 - 0.5 * z + z * z * (4.16666666666666019037e-02 + z * (-1.38888888888741095749e-03 +
+	       z * (2.48015872894767294178e-05 + z * (-2.75573143513906633035e-07 +
+	       z * (2.08757232129817482790e-09 + z * -1.13596475577881948265e-11)))));
+}
+
+/* Reduce x to r in [-pi/4, pi/4]; returns the quadrant (0..3) in *q.
+ * Three-part pi/2 (Cody-Waite): n*pio2_1 is exact for |n| < 2^20. Larger
+ * |x| is first folded by whole turns (precision is meaningless there anyway);
+ * above 1e9 rad the result is 0 rather than garbage. inf/NaN -> NaN. */
+static double trig_reduce(double x, int *q)
+{
+	const double twopi = 6.28318530717958647693;
+	double n, r;
+	long k;
+
+	*q = 0;
+	if(x != x || x - x != 0.0){	/* NaN / inf */
+		return x - x;
+	}
+	if(x > 1.0e9 || x < -1.0e9)
+		return 0.0;
+	if(x > 1.0e6 || x < -1.0e6)
+		x -= twopi * (double)(long)(x / twopi);
+	n = x * 6.36619772367581382433e-01;	/* 2/pi */
+	k = (long)(n + (n < 0.0 ? -0.5 : 0.5));
+	n = (double)k;
+	r = x - n * 1.57079632673412561417e+00;		/* pio2_1  */
+	r -= n * 6.07710050650619224932e-11;		/* pio2_1t */
+	r -= n * 2.02226624879595063154e-21;		/* pio2_2t */
+	*q = (int)(k & 3);
+	return r;
+}
+
+static double sw_sin(double x)
+{
+	int q;
+	double r = trig_reduce(x, &q);
+	switch(q){
+	case 0: return k_sin(r);
+	case 1: return k_cos(r);
+	case 2: return -k_sin(r);
+	default: return -k_cos(r);
+	}
+}
+static double sw_cos(double x)
+{
+	int q;
+	double r = trig_reduce(x, &q);
+	switch(q){
+	case 0: return k_cos(r);
+	case 1: return -k_sin(r);
+	case 2: return -k_cos(r);
+	default: return k_sin(r);
+	}
+}
+static double sw_tan(double x)
+{
+	int q;
+	double r = trig_reduce(x, &q);
+	double s = k_sin(r), c = k_cos(r);
+	return (q & 1) ? -c / s : s / c;
+}
+
+double sin(double x) { return amigaTrigIsHW() ? hw_sin(x) : sw_sin(x); }
+double cos(double x) { return amigaTrigIsHW() ? hw_cos(x) : sw_cos(x); }
+double tan(double x) { return amigaTrigIsHW() ? hw_tan(x) : sw_tan(x); }
+float sinf(float x)  { return (float)sin((double)x); }
+float cosf(float x)  { return (float)cos((double)x); }
+float tanf(float x)  { return (float)tan((double)x); }
 float asinf(float x)           { return (float)asin(x); }
 float acosf(float x)           { return (float)acos(x); }
 float atanf(float x)           { return (float)atan(x); }

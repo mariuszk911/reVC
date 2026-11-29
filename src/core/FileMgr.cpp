@@ -39,11 +39,12 @@ static myFILE myfiles[NUMFILES];
 #define _getcwd getcwd
 
 // Case-insensitivity on linux (from https://github.com/OneSadCookie/fcaseopen)
-void mychdir(char const *path)
+int mychdir(char const *path)
 {
+	int ret;
 #if defined(ANDROID)
 	if(!path) {
-        return;
+        return -1;
     }
 #endif
 	char* r = casepath(path, false);
@@ -52,14 +53,19 @@ void mychdir(char const *path)
 		char path[MAX_PATH];
 		strcpy(path, CFileMgr::GetRootDirName());
 		strcat(path, r);
-        chdir(path);
+        ret = chdir(path);
 #else
-        chdir(r);
+        ret = chdir(r);
 #endif
+		if(ret != 0)
+			debug("mychdir: chdir(\"%s\") failed (errno=%d)\n", r, errno);
 		free(r);
     } else {
         errno = ENOENT;
+        ret = -1;
+        debug("mychdir: cannot resolve \"%s\" (errno=%d)\n", path, errno);
     }
+	return ret;
 }
 #else
 #define mychdir chdir

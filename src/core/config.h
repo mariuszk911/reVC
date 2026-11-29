@@ -554,8 +554,9 @@ static_assert(false, "SUPPORT_XBOX_SCRIPT and SUPPORT_MOBILE_SCRIPT are mutually
 	#undef GET_KEYBOARD_INPUT_FROM_X11
 	#undef XINPUT
 
-	// 128 MB baseline: stream islands on demand instead of loading all at once.
-	#undef NO_ISLAND_LOADING
+	// PiStorm4 has ample Fast RAM: keep islands loaded to avoid mid-game
+	// island loading screens and LOD pop-in.
+	#define NO_ISLAND_LOADING
 
 	// The MiniGL context holds a display lock; stdout/stderr must never be
 	// written to while it is open. Log to a file instead (Android pattern).
@@ -569,6 +570,11 @@ static_assert(false, "SUPPORT_XBOX_SCRIPT and SUPPORT_MOBILE_SCRIPT are mutually
 	// implementation yet; use the classic renderer for the vertical slice.
 	#undef EXTENDED_PIPELINES
 	#undef NEW_RENDERER
+
+	// Upstream low-end CPU trims: skips PreRender on non-heli invisible
+	// entities, halves rubbish sheets, time-slices ped-pool cleanup, and skips
+	// inactive roadblock/zone/accident/projectile scans.
+	#define SQUEEZE_PERFORMANCE
 #endif
 
 #endif // __GTA_CONFIG_H__

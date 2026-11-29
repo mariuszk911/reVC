@@ -66,7 +66,7 @@ EXTRA_CFLAGS = {
 # is checked after every link; symbol presence is not enough (lib__m__.a
 # defines the same names), so each *f must be DEFINED BY amiga_libfix.c.o.
 LIBFIX_SYMS = (
-    "sqrtf", "sinf", "cosf", "tanf", "asinf", "acosf", "atanf", "atan2f",
+    "sqrtf", "sin", "cos", "tan", "sinf", "cosf", "tanf", "asinf", "acosf", "atanf", "atan2f",
     "floorf", "ceilf", "rintf", "fabsf", "fmodf", "powf", "expf", "logf",
     "log10f", "log2f", "round", "copysign",
 )

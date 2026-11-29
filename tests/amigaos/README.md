@@ -130,7 +130,7 @@ Measured on B1260 Amiberry (Paula, 2026-10-12): alloc 43ch/128sounds/22050 succe
 at start **and** end (`SoundFunc` is per play-segment, so looping fires once per loop wrap — the
 backend detects one-shot end by duration instead); 43 loops ran clean.
 
-**AHI is disabled by default** (`REVC_AHI=1` opts in). On the real Emu68/PiStorm3D box the AHI
+**AHI is enabled by default** (`REVC_AHI=0` opts out). Earlier bring-up builds had it disabled because on the real Emu68/PiStorm3D box the AHI
 drivers were unstable (Paula `AHI_AllocAudio` hangs; the USB card wedges Emu68's xhci with
 `No TD found` and freezes), so HW audio is deferred — see `docs/PORT_STATUS.md` (2026-10-12). For
 live serial bring-up, `socat FILE:/dev/ttyUSB0,b9600,raw,echo=0 TCP:127.0.0.1:<mcp-port>` bridges

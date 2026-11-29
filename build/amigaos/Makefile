@@ -29,7 +29,7 @@
 #   GIT_SHA1=         version string baked into the binary
 #
 # GCC 6.5 note: some translation units must be compiled at -O1 because
-# `-O2 -malign-int` crashes the compiler. Add per-file overrides at the bottom
+# -O2 miscompiles them or crashes the compiler. Add per-file overrides at the bottom
 # of this file, e.g.:
 #   $(OBJ)/src/animation/AnimManager.o: CXXFLAGS += -O1
 # ---------------------------------------------------------------------------
@@ -287,7 +287,7 @@ $(TARGET).sym: $(TARGET_DB)
 # because the toolchain's generic soft-float libm (lib__m__.a) defines the same
 # names, so a link that dropped amiga_libfix.o would still list them. Runs at
 # the end of every link and as `make verify-libfix`.
-LIBFIX_SYMS := sqrtf sinf cosf tanf asinf acosf atanf atan2f floorf ceilf \
+LIBFIX_SYMS := sqrtf sin cos tan sinf cosf tanf asinf acosf atanf atan2f floorf ceilf \
                rintf fabsf fmodf powf expf logf log10f log2f round copysign
 define CHECK_LIBFIX
 map="$(CURDIR)/reVC-$(RENDER).map"; \
@@ -333,7 +333,8 @@ print-config:
 	@echo "librw sources = $(words $(LIBRW_SRCS))"
 
 # ---- Per-file optimisation overrides (GCC 6.5 workarounds) ----------------
-# -O2 with -malign-int makes GCC 6.5 emit invalid assembly / ICE for these files.
+# GCC 6.5 -O2 miscompiles or ICEs on these files, so they are built at -O1
+# (keep in sync with OPT_OVERRIDES in build.py).
 $(OBJ)/src/save/GenericGameStorage.o: CXXFLAGS += -O1
 $(OBJ)/src/peds/Ped.o: CXXFLAGS += -O1
 # -O2 byte-value dataflow is unsound on 68k (MOVE.B/CLR.B do not clear the

@@ -146,9 +146,17 @@ CTxdStore::LoadTxd(int slot, const char *filename)
 #ifdef GTA_PC
 	_rwD3D8TexDictionaryEnableRasterFormatConversion(true);
 #endif
+#ifdef AMIGAOS
+	stream = RwStreamOpen(rwSTREAMFILENAME, rwSTREAMREAD, filename);
+	if(stream == nil){
+		debug("CTxdStore::LoadTxd: could not open %s (missing txd/ directory?)\n", filename);
+		return false;
+	}
+#else
 	do
 		stream = RwStreamOpen(rwSTREAMFILENAME, rwSTREAMREAD, filename);
 	while(stream == nil);
+#endif
 	ret = LoadTxd(slot, stream);
 	RwStreamClose(stream, nil);
 	return ret;

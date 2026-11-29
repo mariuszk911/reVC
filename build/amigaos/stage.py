@@ -2,9 +2,9 @@
 """Assemble the AmigaOS test overlay for a render platform.
 
 The output directory (`reVc_pistorm3d`) is an overlay for a GTA Vice City (PC,
-v1.0) installation: the reVC binary, the minigl.library runtime, and the
-`gamefiles/` data overrides reVC ships. See FILES.txt and INSTALL.txt in the
-output directory.
+v1.0) installation: the reVC binary and the `gamefiles/` data overrides reVC
+ships. minigl.library is required at runtime but is not staged. See FILES.txt
+and INSTALL.txt in the output directory.
 
 Used by build.py (default) and by `make stage` in build/amigaos/Makefile.
 """
@@ -25,14 +25,18 @@ REQUIRED_GAME_FILES = [
     "data/                   (gta_vc.dat, default.dat + referenced .ide/.ipl/.zon/.cfg/.col)",
     "anim/                   (IFP animations, e.g. PED.IFP)",
     "TEXT/<language>.gxt     (american.gxt and the other languages are provided by this overlay)",
+    "txd/                    (LOADSC*.TXD + SPLASH*.TXD for the loading screens)",
+    "audio/                  (sfx.RAW + sfx.SDT for AHI sound effects)",
 ]
 REQUIRED_GAME_NOTE = (
     "A complete GTA Vice City (PC, v1.0) installation is required. The game "
     "refuses to start unless data/gta_vc.dat and models/gta3.img exist. "
-    "movies/ is not needed (NO_MOVIES); audio/ (sfx.RAW + sfx.SDT) is used by "
-    "the AHI SFX backend, which is off by default (opt in with REVC_AHI=1); "
-    "models/TXD.IMG is not used (TXD streaming is disabled for "
-    "AmigaOS - TXDs are loaded directly instead).")
+    "movies/ is not needed (NO_MOVIES). audio/ (sfx.RAW + sfx.SDT) is used by "
+    "the AHI SFX backend, which is on by default (opt out with REVC_AHI=0); "
+    "without it the game runs with silent sound effects. models/TXD.IMG is not "
+    "used on AmigaOS (USE_TXD_CDIMAGE is disabled); model textures are streamed "
+    "from models/gta3.img. The loose txd/ directory is still required for the "
+    "loading-screen textures (LOADSC*.TXD + SPLASH*.TXD).")
 
 
 def _copy(outdir, src, rel, staged):
@@ -47,43 +51,13 @@ def _copy(outdir, src, rel, staged):
     return True
 
 
-def _sdk_minigl_version(sdk_root):
-    """MINIGL_VERSION from the SDK's libraries/minigl.h (e.g. "29"), or ""."""
-    path = os.path.join(sdk_root, "minigl-shared-library", "include",
-                        "libraries", "minigl.h")
-    try:
-        with open(path) as f:
-            for line in f:
-                if line.startswith("#define MINIGL_VERSION"):
-                    return line.split()[-1].strip()
-    except OSError:
-        pass
-    return ""
-
-
-def _library_version(path):
-    """The `$VER:` version (e.g. "29.1") embedded in a minigl.library, or ""."""
-    try:
-        with open(path, "rb") as f:
-            data = f.read()
-    except OSError:
-        return ""
-    tag = b"minigl.library "
-    i = data.find(tag)
-    if i < 0:
-        return ""
-    out = bytearray()
-    for ch in data[i + len(tag):i + len(tag) + 16]:
-        if 48 <= ch <= 57 or ch == 46:	# digits and '.'
-            out.append(ch)
-        else:
-            break
-    return out.decode("ascii", "ignore")
-
-
 def stage(render, outdir, binpath, bin_db, gamefiles,
           pistorm3d=None, quiet=False):
-    """Stage the overlay. `outdir` is NOT wiped (a tester may keep game data)."""
+    """Stage the overlay. `outdir` is NOT wiped (a tester may keep game data).
+
+    `pistorm3d` is accepted for build-driver compatibility; the MiniGL runtime
+    library is required at runtime but is not staged (the user installs it).
+    """
     os.makedirs(outdir, exist_ok=True)
     staged = []
 
@@ -91,27 +65,13 @@ def stage(render, outdir, binpath, bin_db, gamefiles,
     _copy(outdir, binpath, "reVC", staged)
     _copy(outdir, bin_db, "reVC.db", staged)
 
-    # 2) the minigl.library runtime
-    lib = os.path.join(pistorm3d, "..", "bin", "minigl.library")
-    if not _copy(outdir, lib, "minigl.library", staged):
-        print("ERROR: the minigl.library runtime is missing at %s"
-              % os.path.normpath(lib))
-        print("       (the 29.x client fails silently without the matching "
-              "library; see SDK/README.txt)")
-        raise SystemExit(1)
-    # The 29.x dispatch client refuses a mismatched library silently:
-    # MiniGLOpen() returns FALSE with no diagnostic. Fail the build instead.
-    want = _sdk_minigl_version(pistorm3d)
-    got = _library_version(os.path.join(outdir, "minigl.library"))
-    if want and got and got.split(".")[0] != want.split(".")[0]:
-        print("ERROR: staged minigl.library is %s but SDK MINIGL_VERSION is %s; "
-              "the client would refuse it silently (MiniGLOpen returns FALSE)."
-              % (got, want))
-        raise SystemExit(1)
-    if got and not quiet:
-        print("staged minigl.library %s" % got)
+    # The MiniGL runtime is a system requirement in LIBS:, not part of this
+    # overlay. Remove a stale copy left by older stage runs.
+    stale_lib = os.path.join(outdir, "minigl.library")
+    if os.path.isfile(stale_lib):
+        os.remove(stale_lib)
 
-    # 3) the gamefiles/ overlay reVC ships (updated TXDs, GXT, neo tables, ...)
+    # 2) the gamefiles/ overlay reVC ships (updated TXDs, GXT, neo tables, ...)
     if os.path.isdir(gamefiles):
         for root, _dirs, files in os.walk(gamefiles):
             for name in sorted(files):
@@ -120,7 +80,7 @@ def stage(render, outdir, binpath, bin_db, gamefiles,
     elif not quiet:
         print("WARNING: gamefiles directory not found: %s" % gamefiles)
 
-    # 4) FILES.txt - machine-readable file list + required originals
+    # 3) FILES.txt - machine-readable file list + required originals
     lines = ["reVC AmigaOS 68k test overlay",
              "render platform : %s" % render,
              "staged files    : %d" % len(staged),
@@ -132,8 +92,8 @@ def stage(render, outdir, binpath, bin_db, gamefiles,
     lines += ["",
               "RUNTIME REQUIREMENTS:"]
     for r in [
-        "minigl.library 29.x (staged here) in LIBS:",
-        "a PiStorm/RTG/V3D graphics setup",
+        "minigl.library 29.x in LIBS: (required, not included)",
+        "a PiStorm/Emu68 RTG graphics setup",
     ]:
         lines.append("  " + r)
     lines += ["",
@@ -144,11 +104,10 @@ def stage(render, outdir, binpath, bin_db, gamefiles,
     with open(os.path.join(outdir, "FILES.txt"), "w") as f:
         f.write("\n".join(lines) + "\n")
 
-    # 5) INSTALL.txt - human instructions
-    lib_note = ("This is the PiStorm3D build. Copy minigl.library to LIBS: "
-                "(or a directory already on the LIBS: search path).")
-    overlay_lib = ("  minigl.library - the MiniGL runtime "
-                   "(render platform: pistorm3d)")
+    # 4) INSTALL.txt - human instructions
+    lib_note = ("This is the PiStorm3D build. minigl.library 29.x is required "
+                "but NOT included; install it in LIBS: (or a directory already "
+                "on the LIBS: search path).")
     install = "\n".join([
         "reVC - GTA Vice City for AmigaOS 68k (%s)" % render,
         "=" * 60,
@@ -158,8 +117,13 @@ def stage(render, outdir, binpath, bin_db, gamefiles,
         "",
         "1. Copy the original GTA Vice City PC files into this directory (or copy",
         "   this directory over your GTA VC installation):",
-        "     models/   data/   TEXT/   anim/   (the whole game)",
+        "     models/   data/   TEXT/   anim/   txd/   audio/   (the whole game)",
         "   The game must find data/gta_vc.dat and models/gta3.img.",
+        "   txd/ is required for the loading screens (txd/LOADSC*.TXD and",
+        "   txd/SPLASH*.TXD); without it the splash lookup falls back to the",
+        "   game root and fails.",
+        "   audio/ (sfx.RAW + sfx.SDT) is needed for sound effects; without it",
+        "   the game runs with silent SFX.",
         "",
         "2. " + lib_note,
         "   LIBS: can be a real drawer or an assign; WinUAE/Amiberry: use the",
@@ -181,7 +145,6 @@ def stage(render, outdir, binpath, bin_db, gamefiles,
         "Contents of this overlay:",
         "  reVC           - the game executable (stripped)",
         "  reVC.db        - same executable with symbols (crash/remote debugging)",
-        overlay_lib,
         "  models/ neo/ TEXT/ data/ - updated/extra game data (TXDs, GXT, tables)",
         "  gamecontrollerdb.txt     - controller mappings (glfw builds)",
         "  FILES.txt      - file list + required originals",

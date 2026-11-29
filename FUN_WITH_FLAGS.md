@@ -146,6 +146,14 @@ audio automatically degrades to silent. Streamed audio additionally requires
 
 ---
 
+## Math
+
+| Flag | Default | Description |
+|---|---|---|
+| `REVC_TRIG` | auto | Back end for `sin`/`cos`/`tan`. Unset auto-detects: FPU instructions (FSIN/FCOS/FTAN) on 68881/882 and when `68040.library`/`68060.library` is present, otherwise a software kernel. `1` forces the FPU instructions; use it if a setup that handles them natively (e.g. Emu68) was detected as software. `0` forces the software kernel; use it if a 68040/060 has no FPSP, where the FPU instructions would crash. The chosen back end is logged at boot as `float-libfix: ok (trig=fpu\|soft)`. |
+
+---
+
 ## Performance quick reference
 
 - Leave all diagnostics off for normal play.
