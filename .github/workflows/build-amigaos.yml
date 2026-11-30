@@ -37,9 +37,6 @@ jobs:
           submodules: recursive
           token: ${{ secrets.SUBMODULE_TOKEN || github.token }}
 
-      - name: Install archive tools
-        run: sudo apt-get update && sudo apt-get install -y lhasa
-
       - name: SDKs
         run: |
           set -euo pipefail
@@ -50,8 +47,11 @@ jobs:
           printf '%s  PiStorm3D.lha\n%s  ogles2-sdk.zip\n' \
             "$PISTORM3D_SHA256" "$OGLES2_SHA256" | sha256sum -c -
 
-          lha -xw="$RUNNER_TEMP/sdk/pistorm3d" PiStorm3D.lha
-          sdk_src=$(find "$RUNNER_TEMP/sdk/pistorm3d" -maxdepth 3 -type d -name SDK -print -quit)
+          mkdir -p "$RUNNER_TEMP/sdk/pistorm3d"
+          docker run --rm --user "$(id -u):$(id -g)" \
+            -v "$RUNNER_TEMP/sdk":/w -w /w/pistorm3d "$IMAGE" \
+            lha xq ../PiStorm3D.lha
+          sdk_src=$(find "$RUNNER_TEMP/sdk/pistorm3d" -type d -name SDK -print -quit)
           [ -n "$sdk_src" ] || { echo "SDK/ not found in PiStorm3D.lha" >&2; exit 1; }
           rm -rf "$GITHUB_WORKSPACE/sdks/PiStorm3D"
           mkdir -p "$GITHUB_WORKSPACE/sdks/PiStorm3D"
@@ -95,10 +95,21 @@ jobs:
             cp -a build/amigaos/reVC.info "dist/pkg/reVC-$r.info"
           done
           (cd dist/pkg && zip -qr "$GITHUB_WORKSPACE/dist/${artifact}.zip" .)
+          docker run --rm --user "$(id -u):$(id -g)" \
+            -v "$GITHUB_WORKSPACE/dist":/w -w /w/pkg "$IMAGE" \
+            lha aq "../${artifact}.lha" .
 
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7
         with:
-          name: reVC-amigaos
+          # archive: false stores the file as-is; the artifact is named after it.
+          archive: false
+          path: dist/reVC-amigaos-*.lha
+          if-no-files-found: error
+
+      - uses: actions/upload-artifact@v7
+        with:
+          # archive: false stores the file as-is; the artifact is named after it.
+          archive: false
           path: dist/reVC-amigaos-*.zip
           if-no-files-found: error
 
@@ -109,9 +120,12 @@ jobs:
     permissions:
       contents: write
     steps:
-      - uses: actions/download-artifact@v4
+      - uses: actions/download-artifact@v8
         with:
-          name: reVC-amigaos
+          pattern: reVC-amigaos-*
+          merge-multiple: true
+          # Keep the .zip a file: by default it is extracted into dist/.
+          skip-decompress: true
           path: dist
       - name: Publish tagged release
         env:
@@ -120,4 +134,4 @@ jobs:
           RELEASE_TAG: ${{ github.ref_name }}
         run: |
           set -euo pipefail
-          gh release create "$RELEASE_TAG" dist/*.zip --verify-tag --generate-notes
+          gh release create "$RELEASE_TAG" dist/*.lha dist/*.zip --verify-tag --generate-notes
