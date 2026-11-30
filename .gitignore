@@ -404,6 +404,8 @@ Wazp3D-src
 Wazp3D-docs
 m68k-amigaos-ahi/
 ogles2/
+build/amigaos/ogles2-client-build/
+build/amigaos/ogles2-shaders/
 
 # Local AI/agent tooling, plans and notes (kept out of the public tree).
 .kilo/

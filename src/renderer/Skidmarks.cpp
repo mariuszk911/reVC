@@ -96,6 +96,16 @@ CSkidmarks::Render(void)
 {
 	int i, j;
 
+	bool anyActive = false;
+	for(i = 0; i < NUMSKIDMARKS; i++){
+		if(aSkidmarks[i].m_state != 0 && aSkidmarks[i].m_last >= 1){
+			anyActive = true;
+			break;
+		}
+	}
+	if(!anyActive)
+		return;
+
 	PUSH_RENDERGROUP("CSkidmarks::Render");
 
 	RwRenderStateSet(rwRENDERSTATEZWRITEENABLE, (void*)FALSE);

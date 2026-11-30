@@ -268,6 +268,17 @@ CGlass::Render(void)
 	TempBufferVerticesStoredReflection = TEMPBUFFERVERTREFLECTIONOFFSET;
 	TempBufferIndicesStoredReflection  = TEMPBUFFERINDEXREFLECTIONOFFSET;
 
+	bool anyActive = (NumGlassEntities > 0);
+	for ( int32 i = 0; !anyActive && i < NUM_GLASSPANES; i++ )
+	{
+		if ( aGlassPanes[i].m_bActive )
+			anyActive = true;
+	}
+	if ( !anyActive ) {
+		RwRenderStateSet(rwRENDERSTATEFOGENABLE, (void *)FALSE);
+		return;
+	}
+
 	RwRenderStateSet(rwRENDERSTATEZWRITEENABLE,      (void *)FALSE);
 	RwRenderStateSet(rwRENDERSTATETEXTUREFILTER,     (void *)rwFILTERLINEAR);
 	RwRenderStateSet(rwRENDERSTATEFOGENABLE,         (void *)TRUE);

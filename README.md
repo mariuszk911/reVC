@@ -5,11 +5,12 @@ reverse-engineered Grand Theft Auto: Vice City source, with a port to classic
 AmigaOS on 68k.
 
 The port targets 68040/68060 systems with an FPU, using PiStorm/Emu68, an RTG
-display and MiniGL (`minigl.library`). It adds an AmigaOS platform layer, AHI
-audio with optional `mpega.library` streamed music, asynchronous asset loading,
-MiniGL rendering with CPU vertex lighting and MatFX vehicle reflections,
-windowed desktop mode, boot/loading splash screens, profiling and streaming
-diagnostics, and a host/target test harness.
+display, and either **MiniGL** (`minigl.library`) or **OpenGL ES 2** (`ogles2.library`).
+It adds an AmigaOS platform layer, AHI audio with optional `mpega.library` streamed
+music, asynchronous asset loading, CPU vertex lighting and MatFX vehicle
+reflections (plus GPU skinning/MatFX on `ogles2`), windowed desktop mode,
+boot/loading splash screens, profiling and streaming diagnostics, and a
+host/target test harness.
 
 The port is still in progress. The upstream reVC README remains in
 [`README.upstream.md`](README.upstream.md); fork-specific runtime and build options are in
@@ -23,8 +24,8 @@ The port is still in progress. The upstream reVC README remains in
   included; you must own the game.
 - A classic AmigaOS 68k system or emulator with a 68040/68060 CPU and FPU,
   PiStorm/Emu68, and an RTG display.
-- `minigl.library` 29.x in `LIBS:` (30.x is only needed for the experimental
-  `REVC_DIRECT` path).
+- `minigl.library` 29.x in `LIBS:` (for `reVC-minigl`) or `ogles2.library` 1.3+
+  in `LIBS:` (for `reVC-ogles2`).
 - An AHI device for audio. `mpega.library` is optional and enables streamed
   audio such as radio, ambience and cutscene music.
 - The game must be started from its own directory.
@@ -33,10 +34,12 @@ The port is still in progress. The upstream reVC README remains in
 
 - A Linux or other POSIX build host with Python 3.
 - Either the Bebbo `m68k-amigaos-gcc` toolchain in `PATH`, or Docker.
-- The PiStorm3D MiniGL SDK, containing:
+- For `minigl`: the PiStorm3D MiniGL SDK, containing:
   - `lib/libminigl.a`
   - `minigl-shared-library/include/`
   - a sibling `bin/minigl.library`
+- For `ogles2`: the `ogles2.library` SDK headers under `sdks/ogles2/SDK/include/`
+  and the generated `libogles2.a` import library (`build/amigaos/build-ogles2-import.sh`).
 - The `vendor/librw` submodule. A source snapshot should already include it;
   in a Git checkout run `git submodule update --init --recursive`.
 
@@ -59,61 +62,62 @@ The build scripts also auto-detect `PiStorm3D/SDK` and `sdks/PiStorm3D/SDK`.
 For a Docker build, keep the SDK inside this repository so it can be mounted
 into the container.
 
-### 2. Build with Docker
+### 2. Build with Docker or natively
 
-If `m68k-amigaos-gcc` is not installed, build the local toolchain image once:
+Using `build/amigaos/build.sh` (auto-detects native `m68k-amigaos-gcc` or Docker):
 
 ```sh
-docker build -t amigadev/m68k-amigaos-gcc:with-make build/amigaos
+./build/amigaos/build.sh                    # builds minigl (default)
+./build/amigaos/build.sh --render ogles2    # builds ogles2 (GLES2)
+./build/amigaos/build.sh --render all       # builds both minigl and ogles2
 ```
 
-Then build and stage:
+Or invoke the make-less Python driver directly inside the toolchain container:
 
 ```sh
-./build.sh
-```
-
-### 3. Or build natively
-
-With the Bebbo toolchain in `PATH`:
-
-```sh
-./build.sh
+docker run --rm -v "$PWD":/src -w /src amigadev/m68k-amigaos-gcc:latest \
+  python3 build/amigaos/build.py --render all -j8
 ```
 
 Useful build commands:
 
 ```sh
-./build.sh --info      # show the resolved configuration
-./build.sh --clean     # rebuild from scratch
-./build.sh --help      # all options
-FP_LEAN=1 ./build.sh   # lean profiler build
+./build/amigaos/build.sh --info             # show the resolved configuration
+./build/amigaos/build.sh --clean            # rebuild from scratch
+./build/amigaos/build.sh --full-profiler    # include detailed per-span profiler
+./build/amigaos/build.sh --help             # all options
 ```
 
-The default CPU/FPU target is `68040`/`68881` with hard-float. Other common
-knobs include `CPU`, `FPU`, `OPT`, `STACK`, `GAMEFILES`, `OUTDIR` and `IMAGE`.
+Lean profiler mode (`REVC_FP_LEAN`) is enabled by default (`--full-profiler` or
+`FP_LEAN=0` opts out). The default CPU/FPU target is `68040`/`68881` with
+hard-float. Other common knobs include `CPU`, `FPU`, `OPT`, `STACK`, `GAMEFILES`,
+`OUTDIR` and `IMAGE`.
 
 ### Build outputs
 
-- `build/amigaos/reVC-pistorm3d` — stripped executable
-- `build/amigaos/reVC-pistorm3d.db` — executable with symbols for debugging
-- `build/amigaos/reVC-pistorm3d.map` — linker map
-- `build/amigaos/reVc_pistorm3d/` — install overlay
+- `build/amigaos/reVC-minigl` / `build/amigaos/reVC-ogles2` — stripped executables
+- `build/amigaos/reVC-minigl.db` / `build/amigaos/reVC-ogles2.db` — executables with symbols for debugging
+- `build/amigaos/reVC-minigl.map` / `build/amigaos/reVC-ogles2.map` — linker maps
+- `build/amigaos/reVc_minigl/` / `build/amigaos/reVc_ogles2/` — install overlays (each includes the executable, `.db`, shared `reVC.info` icon as `reVC-<render>.info`, and `gamefiles/`)
 
 ## Running
 
-1. Copy the contents of `build/amigaos/reVc_pistorm3d/` over your GTA Vice City
-   PC v1.0 installation.
-2. Copy `minigl.library` to `LIBS:`. If you want streamed audio, also copy
+1. Copy the contents of `build/amigaos/reVc_minigl/` and/or `build/amigaos/reVc_ogles2/`
+   over your GTA Vice City PC v1.0 installation. Both executables share the same
+   Workbench icon (`reVC-minigl.info` / `reVC-ogles2.info`).
+2. Copy `minigl.library` (for `reVC-minigl`) and/or `ogles2.library` (for
+   `reVC-ogles2`) to `LIBS:`. If you want streamed audio, also copy
    `mpega.library` to `LIBS:`.
-3. From a Shell, `CD` to the game directory and run:
+3. From a Shell (or via the Workbench icon), `CD` to the game directory and run:
 
 ```amigados
-reVC
+reVC-minigl
+; or:
+reVC-ogles2
 ```
 
-`reVC.db` is the same executable with symbols, useful for crash reports and
-debugging. The game writes `reVC.log` and creates its settings/saves in the
+`reVC-<render>.db` is the same executable with symbols, useful for crash reports
+and debugging. The game writes `reVC.log` and creates its settings/saves in the
 game directory.
 
 Windowed mode is configured in `reVC.ini`:

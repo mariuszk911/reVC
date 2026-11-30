@@ -16,8 +16,8 @@
 #                     Accepts 1/yes/true/on like build.py; toggling it forces a
 #                     full rebuild via the flags stamp below.
 #   LIBRW_PLATFORM=MINI  librw backend (MINI; use NULL for a pre-M2 link smoke)
-#   RENDER=pistorm3d  render platform (only pistorm3d; selects the minigl.library
-#                     29.x SDK linked and the reVc_$(RENDER) staging directory)
+#   RENDER=minigl     render platform (minigl or ogles2; selects the SDK
+#                     linked, binary reVC-$(RENDER), and reVc_$(RENDER) staging)
 #   OUTDIR=           staging directory (default $(CURDIR)/reVc_$(RENDER))
 #   GAMEFILES=        overlay data dir copied into OUTDIR (default <root>/gamefiles)
 #   PISTORM3D=        minigl.library 29.x client SDK root (default <root>/PiStorm3D/SDK)
@@ -38,10 +38,10 @@ CURDIR      := $(abspath $(dir $(lastword $(MAKEFILE_LIST))))
 ROOT        := $(abspath $(CURDIR)/../..)
 # Render platform must be known before OBJ/GEN (per-render object tree, so
 # switching RENDER never reuses the other platform's objects).
-RENDER      ?= pistorm3d
-# FP_LEAN accepts the same spellings as build.py (1/yes/true/on, any case).
-# Canonicalised so the define and the printed config cannot drift; the flags
-# stamp below forces a rebuild whenever it changes.
+RENDER      ?= minigl
+FP_LEAN     ?= 1
+# FP_LEAN accepts the same spellings as build.py (1/yes/true/on, any case;
+# enabled by default). Canonicalised so the define and printed config match.
 FP_LEAN_RAW := $(shell echo '$(FP_LEAN)' | tr 'A-Z' 'a-z')
 ifneq ($(filter 1 yes true on,$(FP_LEAN_RAW)),)
 FP_LEAN_ON := 1
@@ -79,17 +79,28 @@ PISTORM3D     ?= $(ROOT)/PiStorm3D/SDK
 PISTORM3D_INC ?= $(PISTORM3D)/minigl-shared-library/include
 PISTORM3D_LIB ?= $(PISTORM3D)/lib
 
+ifeq ($(RENDER),ogles2)
+LIBRW_PLATFORM ?= OGLES2
+else
 LIBRW_PLATFORM ?= MINI
+endif
 
 # ---- Render platform ------------------------------------------------------
 # pistorm3d : PiStorm3D shared minigl.library 29.x dispatch API
-#             (<proto/minigl.h>), linked against the import lib in
-#             $(PISTORM3D_LIB). The output overlay goes to reVc_$(RENDER).
+# ogles2    : ogles2.library 1.3+ GLES2 dispatch API
 GAMEFILES     ?= $(ROOT)/gamefiles
 OUTDIR        ?= $(CURDIR)/reVc_$(RENDER)
 
+OGLES2_SDK    ?= $(ROOT)/sdks/ogles2/SDK
+OGLES2_LIB    ?= $(CURDIR)/ogles2-client-build/libogles2.a
+
+ifeq ($(RENDER),ogles2)
+RENDER_INCLUDES := -I$(OGLES2_SDK)/include
+RENDER_LIBS := $(OGLES2_LIB)
+else
 RENDER_INCLUDES := -I$(PISTORM3D_INC)
 RENDER_LIBS := -L$(PISTORM3D_LIB) -lminigl
+endif
 
 GIT_SHA1    ?= $(shell git -C $(ROOT) rev-parse --short=12 HEAD 2>/dev/null || echo unknown)
 
@@ -154,6 +165,9 @@ LIBRW_SRCS := \
 
 ifeq ($(LIBRW_PLATFORM),MINI)
 LIBRW_SRCS += $(wildcard $(ROOT)/vendor/librw/src/mini/*.cpp)
+endif
+ifeq ($(LIBRW_PLATFORM),OGLES2)
+LIBRW_SRCS += $(wildcard $(ROOT)/vendor/librw/src/ogles2/*.cpp)
 endif
 
 ALL_SRCS := $(REVC_SRCS) $(LIBRW_SRCS)

@@ -576,7 +576,7 @@ RwBool RwEngineOpen(RwEngineOpenParams *initParams) {
 	return Engine::open(&openParams);
 }
 RwBool RwEngineStart(void) {
-#ifndef RW_MINI
+#if !defined(RW_MINI) && !defined(RW_OGLES2)
 	rw::d3d::isP8supported = false;
 #endif
 	return Engine::start();
@@ -810,7 +810,7 @@ RwBool       RpWorldPluginAttach(void) {
 	registerMaterialRightsPlugin();
 
 	// not sure if this goes here
-#ifndef RW_MINI
+#if !defined(RW_MINI) && !defined(RW_OGLES2)
 	rw::xbox::registerVertexFormatPlugin();
 #endif
 	return true;

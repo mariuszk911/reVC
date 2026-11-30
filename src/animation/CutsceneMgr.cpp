@@ -129,10 +129,9 @@ float CCutsceneMgr::ms_cutsceneTimer;
 bool CCutsceneMgr::ms_wasCutsceneSkipped;
 uint32 CCutsceneMgr::ms_cutsceneLoadStatus;
 bool CCutsceneMgr::ms_skip;
-#ifdef RW_MINI
-// MINI has no render-to-texture (no FBO): CShadowCamera would clear and render
-// the shadow pass straight into the visible framebuffer (screen flash, clear
-// band, inverted quad). Keep shadow objects off entirely; PC/GL3 unchanged.
+#if defined(RW_MINI) || defined(RW_OGLES2)
+// MINI and OGLES2 avoid render-to-texture FBOs (no mid-frame FBO flush on V3D):
+// keep cutscene shadow objects off; PC/GL3 unchanged.
 bool CCutsceneMgr::ms_useCutsceneShadows = false;
 #else
 bool CCutsceneMgr::ms_useCutsceneShadows = true;
@@ -435,7 +434,7 @@ CCutsceneMgr::DeleteCutsceneData(void)
 
 	ms_cutsceneProcessing = false;
 	ms_useLodMultiplier = false;
-#ifndef RW_MINI
+#if !defined(RW_MINI) && !defined(RW_OGLES2)
 	// MINI keeps cutscene shadows disabled permanently (no FBO); re-enabling
 	// here would let the next cutscene create a CShadowCamera that renders into
 	// the visible framebuffer.

@@ -12,10 +12,15 @@ extern "C" void amiga_log_raw(const char *s);
 // librw MINI host seam (RwMiniStats / rwminiGetFrameStats). The only TU that
 // pulls the librw header; the shared overlay reaches the stats through the
 // plat::MiniStats facade.
+#ifdef RW_OGLES2
+#include "ogles2/rwogles2host.h"
+#endif
 #include "mini/rwminihost.h"
 
 // librw MINI backend per-frame distinct-texture census (REVC_TEXUNIQ, no-op off).
+#ifndef RW_OGLES2
 extern "C" void miniTexUniqFrameEnd(void);
+#endif
 
 namespace plat {
 
@@ -70,17 +75,27 @@ void LogWhiteTexModel(RwObject *obj, const char *modelName)
 
 void FrameEndDiag(void)
 {
+#ifndef RW_OGLES2
 	miniTexUniqFrameEnd();
+#endif
 }
 
 bool CanRenderTransparentWater(void)
 {
-	return true;	// minigl.library 29.x handles the pass
+	return true;	// minigl.library 29.x / ogles2.library handles the pass
 }
 
 void MiniStats(RwMiniStats &out)
 {
+#ifdef RW_OGLES2
+	static_assert(sizeof(RwMiniStats) == sizeof(RwOgles2Stats),
+	              "RwOgles2Stats layout must match RwMiniStats");
+	RwOgles2Stats s;
+	rwogles2GetFrameStats(&s);
+	memcpy(&out, &s, sizeof(out));
+#else
 	rwminiGetFrameStats(&out);
+#endif
 }
 
 }

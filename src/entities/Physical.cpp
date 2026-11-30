@@ -267,10 +267,25 @@ CPhysical::GetBoundRect(void)
 }
 
 void
+CPhysical::UnsetIsInSafePosition(void)
+{
+	m_vecMoveSpeed *= -1.0f;
+	m_vecTurnSpeed *= -1.0f;
+	ApplyTurnSpeed();
+	ApplyMoveSpeed();
+	m_vecMoveSpeed *= -1.0f;
+	m_vecTurnSpeed *= -1.0f;
+	bIsInSafePosition = false;
+	CWorld::NotifyUnsafe(this);
+}
+
+void
 CPhysical::AddToMovingList(void)
 {
-	if(!bIsStaticWaitingForCollision && !CWorld::GetMovingEntityList().FindItem(this))
+	if(!bIsStaticWaitingForCollision && !CWorld::GetMovingEntityList().FindItem(this)){
 		m_movingListNode = CWorld::GetMovingEntityList().InsertItem(this);
+		CWorld::NotifyUnsafe(this);
+	}
 }
 
 void

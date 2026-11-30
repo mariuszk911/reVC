@@ -2,8 +2,8 @@
 
 reVC for AmigaOS reads optional `REVC_*` variables from the AmigaDOS environment
 at startup. They select optional rendering, audio, startup and diagnostic
-features. The only supported render platform is `pistorm3d` (MiniGL /
-`minigl.library`).
+features. Supported render platforms are `pistorm3d` (MiniGL /
+`minigl.library`) and `ogles2` (GLES2 / `ogles2.library`).
 
 Set the flags before launching reVC, for example:
 
@@ -17,6 +17,13 @@ Flags are read once at startup, so changing them after the game has started has
 no effect. All flags are optional; unset values use the defaults below. To keep
 settings permanently, set them in `S:Startup-Sequence` or in a launcher script.
 The startup log records the effective values.
+
+### `ogles2` render backend flags
+
+- **`REVC_VSYNC`** (boolean, default `0`): Controls `OGLES2_CCT_VSYNC` at context creation.
+- **`REVC_OGLES2_DEPTH`** (integer `16` or `24`, default `16`): Depth buffer bits (`OGLES2_CCT_DEPTH`, `STENCIL=0`).
+- **`REVC_OGLES2_HWDXT1`** (boolean, default `1`): Upload opaque DXT1 textures directly via `glCompressedTexImage2D` (`GL_COMPRESSED_RGB_S3TC_DXT1_EXT`).
+- **`REVC_OGLES2_BATCH`** (boolean, default `1`): Batch consecutive Im2D triangle/quad draws before issuing `glDrawArrays`.
 
 ## Value syntax
 

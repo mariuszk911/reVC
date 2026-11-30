@@ -60,10 +60,16 @@ public:
 	bool IsPriority(void) { return !!(m_flags & STREAMFLAGS_PRIORITY); }
 };
 
+#ifdef AMIGAOS
+#define STREAMING_CHANNEL_SLOTS 16
+#else
+#define STREAMING_CHANNEL_SLOTS 4
+#endif
+
 struct CStreamingChannel
 {
-	int32 streamIds[4];
-	int32 offsets[4];
+	int32 streamIds[STREAMING_CHANNEL_SLOTS];
+	int32 offsets[STREAMING_CHANNEL_SLOTS];
 	int32 state;
 	int32 field24;
 	int32 position;

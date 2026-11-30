@@ -742,7 +742,17 @@ CRenderer::SetupEntityVisibility(CEntity *ent)
 	if(!IsAreaVisible(ent->m_area))
 		return VIS_INVISIBLE;
 
-	dist = (ent->GetPosition() - ms_vecCameraPosition).Magnitude();
+	{
+		if(ent->IsObject() && ent->bRenderDamaged)
+			mi->m_isDamaged = true;
+		float maxRange = mi->GetLargestLodDistance() + FADE_DISTANCE + STREAM_DISTANCE;
+		float distSqr = (ent->GetPosition() - ms_vecCameraPosition).MagnitudeSqr();
+		if(distSqr >= maxRange * maxRange){
+			mi->m_isDamaged = false;
+			return VIS_INVISIBLE;
+		}
+		dist = Sqrt(distSqr);
+	}
 
 #ifndef FIX_BUGS
 	// Whatever this is supposed to do, it breaks fading for objects
@@ -1005,6 +1015,9 @@ enum Corners
 	CORNER_PRIO_RIGHT,
 };
 
+static uint32 ms_prioritySectorEpoch[NUMSECTORS_X * NUMSECTORS_Y];
+static uint32 ms_currPriorityEpoch = 1;
+
 void
 CRenderer::ScanWorld(void)
 {
@@ -1033,6 +1046,10 @@ CRenderer::ScanWorld(void)
 	m_pFirstPersonVehicle = nil;
 	CVisibilityPlugins::InitAlphaEntityList();
 	CWorld::AdvanceCurrentScanCode();
+	if(++ms_currPriorityEpoch == 0){
+		memset(ms_prioritySectorEpoch, 0, sizeof(ms_prioritySectorEpoch));
+		ms_currPriorityEpoch = 1;
+	}
 
 	// unused
 	static CVector prevPos;
@@ -1489,6 +1506,11 @@ CRenderer::ScanSectorList(CPtrList *lists)
 	int i;
 	float dx, dy;
 
+	ptrdiff_t secIdx = (CSector*)lists - CWorld::GetSector(0, 0);
+	if(secIdx >= 0 && secIdx < NUMSECTORS_X * NUMSECTORS_Y &&
+	   ms_prioritySectorEpoch[secIdx] == ms_currPriorityEpoch)
+		return;
+
 	for(i = 0; i < NUMSECTORENTITYLISTS; i++){
 		list = &lists[i];
 		for(node = list->first; node; node = node->next){
@@ -1533,6 +1555,10 @@ CRenderer::ScanSectorList_Priority(CPtrList *lists)
 	CEntity *ent;
 	int i;
 	float dx, dy;
+
+	ptrdiff_t secIdx = (CSector*)lists - CWorld::GetSector(0, 0);
+	if(secIdx >= 0 && secIdx < NUMSECTORS_X * NUMSECTORS_Y)
+		ms_prioritySectorEpoch[secIdx] = ms_currPriorityEpoch;
 
 	for(i = 0; i < NUMSECTORENTITYLISTS; i++){
 		list = &lists[i];

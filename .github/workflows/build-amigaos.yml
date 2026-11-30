@@ -1,91 +1,123 @@
 # reVC AmigaOS 68k build.
 #
-# Set the repository variable PISTORM3D_SDK_URL to the PiStorm3D SDK archive.
-# Only the build-time client SDK is needed (headers and lib/libminigl.a); the
-# runtime minigl.library is not part of the artifact. The build itself runs
-# inside the Bebbo m68k-amigaos-gcc Docker image via ./build.sh.
+# Builds both reVC-minigl and reVC-ogles2 inside the Bebbo m68k-amigaos-gcc
+# Docker image via ./build.sh, packages the release zip (both executables,
+# .db symbol sidecars, shared .info icons, and gamefiles/), and publishes a
+# GitHub Release on version tags (v*).
 #
 # Optional: set the SUBMODULE_TOKEN secret if the submodule repositories are
 # private (the default GITHUB_TOKEN only sees this repository).
 
-name: reVC AmigaOS 68k
+name: build
 
 on:
+  push:
+  pull_request:
   workflow_dispatch:
-  release:
-    types: [published]
 
 permissions:
-  contents: write
-
-env:
-  IMAGE: amigadev/m68k-amigaos-gcc:latest
+  contents: read
 
 jobs:
-  build:
-    runs-on: ubuntu-latest
+  amiga:
+    runs-on: ubuntu-24.04
     timeout-minutes: 120
+    env:
+      IMAGE: amigadev/m68k-amigaos-gcc:latest
+      # Pinned SDK downloads. A changed archive fails the checksum: update the
+      # URL and hash together, after checking the new SDK keeps the dispatch
+      # ABI (sizeof(MGLDispatchTable) == 840, checked by the build).
+      PISTORM3D_URL: https://aminet.net/util/libs/PiStorm3D.lha
+      PISTORM3D_SHA256: 57f9e733eda999a7c5472f43249857e18bf1009caa228559c79c603a2fe5dc37
+      OGLES2_URL: https://github.com/ladislawv/ogles2/releases/download/v1.3.3/ogles2-1.3.3-sdk.zip
+      OGLES2_SHA256: 90d0469f95852c256cde159f432868b27225fd3c1d40ac00ccc8fe2824892858
     steps:
-      - name: Check out repository
-        uses: actions/checkout@v4
+      - uses: actions/checkout@v4
         with:
           submodules: recursive
           token: ${{ secrets.SUBMODULE_TOKEN || github.token }}
 
-      - name: Unpack PiStorm3D SDK
-        env:
-          SDK_URL: ${{ vars.PISTORM3D_SDK_URL }}
+      - name: Install archive tools
+        run: sudo apt-get update && sudo apt-get install -y lhasa
+
+      - name: SDKs
         run: |
           set -euo pipefail
-          [ -n "${SDK_URL:-}" ] || { echo "Set the PISTORM3D_SDK_URL repository variable" >&2; exit 1; }
+          mkdir -p sdks "$RUNNER_TEMP/sdk"
+          cd "$RUNNER_TEMP/sdk"
+          curl --fail --location --retry 3 --retry-delay 5 -o PiStorm3D.lha "$PISTORM3D_URL"
+          curl --fail --location --retry 3 --retry-delay 5 -o ogles2-sdk.zip "$OGLES2_URL"
+          printf '%s  PiStorm3D.lha\n%s  ogles2-sdk.zip\n' \
+            "$PISTORM3D_SHA256" "$OGLES2_SHA256" | sha256sum -c -
 
-          curl -fL "$SDK_URL" -o /tmp/pistorm3d.zip
-          rm -rf /tmp/pistorm3d
-          unzip -q /tmp/pistorm3d.zip -d /tmp/pistorm3d
+          lha -xw="$RUNNER_TEMP/sdk/pistorm3d" PiStorm3D.lha
+          sdk_src=$(find "$RUNNER_TEMP/sdk/pistorm3d" -maxdepth 3 -type d -name SDK -print -quit)
+          [ -n "$sdk_src" ] || { echo "SDK/ not found in PiStorm3D.lha" >&2; exit 1; }
+          rm -rf "$GITHUB_WORKSPACE/sdks/PiStorm3D"
+          mkdir -p "$GITHUB_WORKSPACE/sdks/PiStorm3D"
+          cp -a "$sdk_src" "$GITHUB_WORKSPACE/sdks/PiStorm3D/SDK"
+          test -f "$GITHUB_WORKSPACE/sdks/PiStorm3D/SDK/lib/libminigl.a"
+          test -f "$GITHUB_WORKSPACE/sdks/PiStorm3D/SDK/minigl-shared-library/include/proto/minigl.h"
+          test -f "$GITHUB_WORKSPACE/sdks/PiStorm3D/SDK/backend/include/v3d_vertex.h"
 
-          sdk_src=$(find /tmp/pistorm3d -maxdepth 2 -type d -name SDK -print -quit)
-          [ -n "$sdk_src" ] || { echo "SDK/ not found in the archive" >&2; exit 1; }
+          python3 -I -m zipfile -e ogles2-sdk.zip "$RUNNER_TEMP/sdk/ogles2"
+          ogles_hdr=$(find "$RUNNER_TEMP/sdk/ogles2" -maxdepth 3 -type f -path '*/include/proto/ogles2.h' -print -quit)
+          [ -n "$ogles_hdr" ] || { echo "include/proto/ogles2.h not found in ogles2 SDK" >&2; exit 1; }
+          ogles_root=$(dirname "$(dirname "$(dirname "$ogles_hdr")")")
+          rm -rf "$GITHUB_WORKSPACE/sdks/ogles2"
+          mkdir -p "$GITHUB_WORKSPACE/sdks/ogles2"
+          cp -a "$ogles_root" "$GITHUB_WORKSPACE/sdks/ogles2/SDK"
+          test -f "$GITHUB_WORKSPACE/sdks/ogles2/SDK/include/proto/ogles2.h"
 
-          rm -rf sdks/PiStorm3D
-          mkdir -p sdks/PiStorm3D
-          cp -a "$sdk_src" sdks/PiStorm3D/SDK
-
-          test -f sdks/PiStorm3D/SDK/lib/libminigl.a
-          test -f sdks/PiStorm3D/SDK/minigl-shared-library/include/proto/minigl.h
-          test -f sdks/PiStorm3D/SDK/backend/include/v3d_vertex.h
+          cd "$GITHUB_WORKSPACE"
+          sh build/amigaos/build-ogles2-import.sh
+          test -f build/amigaos/ogles2-client-build/libogles2.a
 
       - name: Build
-        run: ./build.sh --clean --no-stage
+        run: ./build.sh --clean --no-stage --render all
 
-      - name: Set artifact name
+      - name: Package
         run: |
           set -euo pipefail
-          sha="$(git rev-parse --short=12 HEAD)"
-          stamp="$(date -u +%Y%m%d-%H%M%S)"
-          echo "ARTIFACT_NAME=reVC-amigaos-${stamp}-${sha}" >> "$GITHUB_ENV"
-
-      # Real output only: the gamefiles directory plus the built executable and
-      # its debug symbol copy. obj/, gen/, build scripts and other intermediates
-      # are excluded. The runtime minigl.library is installed separately in
-      # LIBS: and is not shipped here.
-      - name: Package artifact
-        run: |
-          set -euo pipefail
+          if [[ "${GITHUB_REF:-}" == refs/tags/v* ]]; then
+            version="${GITHUB_REF_NAME#v}"
+            artifact="reVC-amigaos-${version}"
+          else
+            sha="$(git rev-parse --short=12 HEAD)"
+            stamp="$(date -u +%Y%m%d-%H%M%S)"
+            artifact="reVC-amigaos-${stamp}-${sha}"
+          fi
           rm -rf dist
-          mkdir -p dist
-          cp -a gamefiles dist/gamefiles
-          cp -a build/amigaos/reVC-pistorm3d build/amigaos/reVC-pistorm3d.db dist/
-          (cd dist && zip -qr "$GITHUB_WORKSPACE/${ARTIFACT_NAME}.zip" .)
+          mkdir -p dist/pkg
+          cp -a gamefiles dist/pkg/gamefiles
+          for r in minigl ogles2; do
+            cp -a "build/amigaos/reVC-$r" "build/amigaos/reVC-$r.db" dist/pkg/
+            cp -a build/amigaos/reVC.info "dist/pkg/reVC-$r.info"
+          done
+          (cd dist/pkg && zip -qr "$GITHUB_WORKSPACE/dist/${artifact}.zip" .)
 
-      - name: Upload workflow artifact
-        uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v4
         with:
-          name: ${{ env.ARTIFACT_NAME }}
-          path: ${{ env.ARTIFACT_NAME }}.zip
+          name: reVC-amigaos
+          path: dist/reVC-amigaos-*.zip
           if-no-files-found: error
 
-      - name: Attach to release
-        if: github.event_name == 'release'
+  release:
+    if: startsWith(github.ref, 'refs/tags/v')
+    needs: [amiga]
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: reVC-amigaos
+          path: dist
+      - name: Publish tagged release
         env:
           GH_TOKEN: ${{ github.token }}
-        run: gh release upload "${{ github.event.release.tag_name }}" "${ARTIFACT_NAME}.zip" --clobber
+          GH_REPO: ${{ github.repository }}
+          RELEASE_TAG: ${{ github.ref_name }}
+        run: |
+          set -euo pipefail
+          gh release create "$RELEASE_TAG" dist/*.zip --verify-tag --generate-notes

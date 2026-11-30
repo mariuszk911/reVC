@@ -570,6 +570,7 @@ static_assert(false, "SUPPORT_XBOX_SCRIPT and SUPPORT_MOBILE_SCRIPT are mutually
 	// implementation yet; use the classic renderer for the vertical slice.
 	#undef EXTENDED_PIPELINES
 	#undef NEW_RENDERER
+	#undef PS2_ALPHA_TEST
 
 	// Upstream low-end CPU trims: skips PreRender on non-heli invisible
 	// entities, halves rubbish sheets, time-slices ped-pool cleanup, and skips

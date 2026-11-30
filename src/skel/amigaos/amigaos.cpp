@@ -53,7 +53,16 @@
 #include "GitSHA1.h"
 #include "FrameProfile.h"
 #include "amiga_boot.h"
+
+#define REVC_AMIGA_VERSION "0.9.1"
+extern "C" const char revc_ver_tag[] __attribute__((used)) =
+	"$VER: reVC " REVC_AMIGA_VERSION " (" __DATE__ ")";
+#ifdef RW_OGLES2
+#include "ogles2/rwogles2host.h"
+#include "AmigaVideo.h"
+#else
 #include "mini/rwminihost.h"	// librw MINI host interface (options + services)
+#endif
 
 // ---------------------------------------------------------------------------
 // AmigaOS system headers, deliberately LAST: their proto/inline macros (Read,
@@ -266,6 +275,108 @@ amiga_boot_log(const char *s)
 // fresh fullscreen RTG screen may not be the front screen yet when the first
 // display lock happens (Amiberry), so the backend retries the lock after
 // bringing the minigl.library screen to front.
+#ifdef RW_OGLES2
+extern "C" void
+rwogles2HostLog(const char *s)
+{
+	amiga_boot_log(s);
+}
+
+extern "C" void
+rwogles2HostDelay(int ticks)
+{
+	if(ticks > 0)
+		Delay(ticks);
+}
+
+extern "C" FILE *
+rwogles2HostFopen(const char *name, const char *mode)
+{
+	return _fcaseopen(name, mode);
+}
+
+extern "C" unsigned int
+rwogles2HostMicros(void)
+{
+	return amiga_boot_us();
+}
+
+extern "C" int
+rwogles2HostGetModes(int *widths, int *heights, unsigned long *modeIDs, int maxModes)
+{
+	AmigaVideoMode modes[AMIGA_VIDEO_MAX_MODES];
+	int n = amigaVideoGetModes(modes, maxModes, 24);
+	if(n == 0 && GfxBase != nil){
+		static const ULONG fbW[] = { 1024, 640, 800, 1280, 1280, 1600, 1920 };
+		static const ULONG fbH[] = {  768, 480, 600,  720, 1024, 1200, 1080 };
+		for(int i = 0; i < (int)(sizeof(fbW)/sizeof(fbW[0])) && n < maxModes; i++){
+			ULONG id = BestModeID(BIDTAG_NominalWidth, fbW[i],
+			                      BIDTAG_NominalHeight, fbH[i],
+			                      BIDTAG_Depth, 32,
+			                      TAG_DONE);
+			if(id == INVALID_ID)
+				id = BestModeID(BIDTAG_NominalWidth, fbW[i],
+				                BIDTAG_NominalHeight, fbH[i],
+				                BIDTAG_Depth, 24,
+				                TAG_DONE);
+			if(id != INVALID_ID){
+				modes[n].width = (int)fbW[i];
+				modes[n].height = (int)fbH[i];
+				modes[n].modeID = (unsigned long)id;
+				modes[n].depth = 32;
+				n++;
+			}
+		}
+		char lbuf[80];
+		snprintf(lbuf, sizeof(lbuf), "displaydb: BestModeID fallback found %d mode(s)", n);
+		amiga_boot_log(lbuf);
+	}
+	for(int i = 0; i < n; i++){
+		if(widths) widths[i] = modes[i].width;
+		if(heights) heights[i] = modes[i].height;
+		if(modeIDs) modeIDs[i] = modes[i].modeID;
+	}
+	return n;
+}
+
+extern "C" int
+rwogles2HostGetModeCandidates(int width, int height, unsigned long *modeIDs, int maxModes)
+{
+	ULONG id = (ULONG)INVALID_ID;
+	int n = 0;
+
+	if(modeIDs == nil || maxModes <= 0 || width <= 0 || height <= 0 || GfxBase == nil)
+		return 0;
+
+	while(n < maxModes && (id = NextDisplayInfo(id)) != (ULONG)INVALID_ID){
+		struct DimensionInfo dims;
+		int w, h;
+
+		if(!GetDisplayInfoData(nil, (APTR)&dims, sizeof(dims), DTAG_DIMS, id))
+			continue;
+		if(dims.MaxDepth < 24)
+			continue;
+		w = (int)dims.Nominal.MaxX - (int)dims.Nominal.MinX + 1;
+		h = (int)dims.Nominal.MaxY - (int)dims.Nominal.MinY + 1;
+		if(w == width && h == height)
+			modeIDs[n++] = (unsigned long)id;
+	}
+	if(n == 0){
+		ULONG bid = BestModeID(BIDTAG_NominalWidth, (ULONG)width,
+		                       BIDTAG_NominalHeight, (ULONG)height,
+		                       BIDTAG_Depth, 32, TAG_DONE);
+		if(bid == INVALID_ID)
+			bid = BestModeID(BIDTAG_NominalWidth, (ULONG)width,
+			                 BIDTAG_NominalHeight, (ULONG)height,
+			                 BIDTAG_Depth, 24, TAG_DONE);
+		if(bid != INVALID_ID)
+			modeIDs[n++] = (unsigned long)bid;
+	}
+	return n;
+}
+#endif
+
+#ifndef RW_OGLES2
 extern "C" void
 rwminiHostLog(const char *s)
 {
@@ -314,6 +425,7 @@ rwminiHostMicros(void)
 {
 	return amiga_boot_us();
 }
+#endif
 
 // Milliseconds since boot (for the MINI backend's frame-time logging).
 extern "C" unsigned int
@@ -739,7 +851,7 @@ amigaLogEnvironment(int argc, char **argv)
 		strcpy(cwd, "?");
 
 	STARTLOG("reVC AmigaOS 68k - startup log");
-	STARTLOG("build id: %s", g_GIT_SHA1);
+	STARTLOG("version: %s (build id: %s)", REVC_AMIGA_VERSION, g_GIT_SHA1);
 	amigaLogFloatLibfix();
 	STARTLOG("log: %s", amigaLogReady ? "file" : "console (open failed)");
 	STARTLOG("kickstart: %d.%d", (int)SysBase->LibNode.lib_Version,
@@ -2075,6 +2187,21 @@ static void
 amigaApplyRwOptions(void)
 {
 	const AmigaFlags &f = amigaFlags();
+#ifdef RW_OGLES2
+	RwOgles2Options o = {};
+	o.vsync     = amigaEnvBool("REVC_VSYNC", 0);
+	o.depthBits = amigaEnvInt("REVC_OGLES2_DEPTH", 16, 16, 24);
+	o.windowed  = amigaWindowed;
+	o.matfx     = f.matFx;
+	o.hwDxt1    = amigaEnvBool("REVC_OGLES2_HWDXT1", 1);
+	o.batchIm2d = amigaEnvBool("REVC_OGLES2_BATCH", 1);
+	rwogles2SetOptions(&o);
+#ifdef REVC_FP_LEAN
+	rwogles2StatsEnable(0);
+#else
+	rwogles2StatsEnable(fp::fpEnabled());
+#endif
+#else
 	RwMiniOptions o = {};
 	o.vertexArrays = amigaVertexArray;
 	o.lockArrays   = f.lockArrays;
@@ -2093,6 +2220,7 @@ amigaApplyRwOptions(void)
 #else
 	rwminiStatsEnable(fp::fpEnabled());
 #endif
+#endif
 }
 
 static void
@@ -2102,7 +2230,11 @@ psPostRWinit(void)
 	if(amigaWindowed && amigaAppWindow != nil)
 		Amiga.window = amigaAppWindow;
 	else
+#ifdef RW_OGLES2
+		Amiga.window = (struct Window *)rwogles2GetWindowHandle();
+#else
 		Amiga.window = (struct Window *)rwMiniGetWindowHandle();
+#endif
 	STARTLOG("psPostRWinit: window %s", Amiga.window ? "ok" : "NULL");
 
 	if(Amiga.window != nil)

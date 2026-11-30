@@ -1918,6 +1918,39 @@ CWorld::RemoveStaticObjects()
 	}
 }
 
+#define MAX_UNSAFE_ENTITIES 256
+static CEntity *s_unsafeEntities[MAX_UNSAFE_ENTITIES];
+static int32    s_unsafeCount = 0;
+static bool     s_trackingUnsafe = false;
+static bool     s_unsafeOverflow = false;
+
+void
+CWorld::NotifyUnsafe(CEntity *ent)
+{
+	if(!s_trackingUnsafe || s_unsafeOverflow || ent == nil)
+		return;
+	for(int32 i = 0; i < s_unsafeCount; i++){
+		if(s_unsafeEntities[i] == ent)
+			return;
+	}
+	if(s_unsafeCount < MAX_UNSAFE_ENTITIES)
+		s_unsafeEntities[s_unsafeCount++] = ent;
+	else
+		s_unsafeOverflow = true;
+}
+
+static void
+CompactUnsafeEntities(void)
+{
+	int32 w = 0;
+	for(int32 r = 0; r < s_unsafeCount; r++){
+		CEntity *e = s_unsafeEntities[r];
+		if(e && !e->bIsInSafePosition)
+			s_unsafeEntities[w++] = e;
+	}
+	s_unsafeCount = w;
+}
+
 void
 CWorld::Process(void)
 {
@@ -1990,63 +2023,135 @@ CWorld::Process(void)
 			}
 		} else {
 			bNoMoreCollisionTorque = false;
+			s_unsafeCount = 0;
+			s_unsafeOverflow = false;
+			s_trackingUnsafe = true;
 			for(CPtrNode *node = ms_listMovingEntityPtrs.first; node; node = node->next) {
 				CEntity *movingEnt = (CEntity *)node->item;
 				if(!movingEnt->bIsInSafePosition) {
 					movingEnt->ProcessCollision();
 					movingEnt->GetMatrix().UpdateRW();
 					movingEnt->UpdateRwFrame();
+					if(!movingEnt->bIsInSafePosition)
+						NotifyUnsafe(movingEnt);
 				}
 			}
 			bNoMoreCollisionTorque = true;
 			for(int i = 0; i < 4; i++) {
-				for(CPtrNode *node = ms_listMovingEntityPtrs.first; node; node = node->next) {
-					CEntity *movingEnt = (CEntity *)node->item;
-					if(!movingEnt->bIsInSafePosition) {
-						movingEnt->ProcessCollision();
-						movingEnt->GetMatrix().UpdateRW();
-						movingEnt->UpdateRwFrame();
+				if(!s_unsafeOverflow) {
+					for(int32 j = 0; j < s_unsafeCount && !s_unsafeOverflow; j++) {
+						CEntity *movingEnt = s_unsafeEntities[j];
+						if(!movingEnt->bIsInSafePosition) {
+							movingEnt->ProcessCollision();
+							movingEnt->GetMatrix().UpdateRW();
+							movingEnt->UpdateRwFrame();
+						}
 					}
+					if(!s_unsafeOverflow)
+						CompactUnsafeEntities();
 				}
-			}
-			for(CPtrNode *node = ms_listMovingEntityPtrs.first; node; node = node->next) {
-				CEntity *movingEnt = (CEntity *)node->item;
-				if(!movingEnt->bIsInSafePosition) {
-					movingEnt->bIsStuck = true;
-					movingEnt->ProcessCollision();
-					movingEnt->GetMatrix().UpdateRW();
-					movingEnt->UpdateRwFrame();
-					if(!movingEnt->bIsInSafePosition) { movingEnt->bIsStuck = true; }
-				}
-			}
-			bSecondShift = false;
-			for(CPtrNode *node = ms_listMovingEntityPtrs.first; node; node = node->next) {
-				CEntity *movingEnt = (CEntity *)node->item;
-				if(!movingEnt->bIsInSafePosition) {
-					movingEnt->ProcessShift();
-					movingEnt->GetMatrix().UpdateRW();
-					movingEnt->UpdateRwFrame();
-					if(!movingEnt->bIsInSafePosition) { movingEnt->bIsStuck = true; }
-				}
-			}
-			bSecondShift = true;
-			for(CPtrNode *node = ms_listMovingEntityPtrs.first; node; node = node->next) {
-				CPhysical *movingEnt = (CPhysical *)node->item;
-				if(!movingEnt->bIsInSafePosition) {
-					movingEnt->ProcessShift();
-					movingEnt->GetMatrix().UpdateRW();
-					movingEnt->UpdateRwFrame();
-					if(!movingEnt->bIsInSafePosition) {
-						movingEnt->bIsStuck = true;
-						if(movingEnt->GetStatus() == STATUS_PLAYER) {
-							printf("STUCK: Final Step: Player Entity %d Is Stuck\n", movingEnt->GetModelIndex());
-							movingEnt->m_vecMoveSpeed *= Pow(0.707f, CTimer::GetTimeStep());
-							movingEnt->ApplyMoveSpeed();
-							movingEnt->ApplyTurnSpeed();
+				if(s_unsafeOverflow) {
+					for(CPtrNode *node = ms_listMovingEntityPtrs.first; node; node = node->next) {
+						CEntity *movingEnt = (CEntity *)node->item;
+						if(!movingEnt->bIsInSafePosition) {
+							movingEnt->ProcessCollision();
+							movingEnt->GetMatrix().UpdateRW();
+							movingEnt->UpdateRwFrame();
 						}
 					}
 				}
 			}
+			if(!s_unsafeOverflow) {
+				for(int32 j = 0; j < s_unsafeCount && !s_unsafeOverflow; j++) {
+					CEntity *movingEnt = s_unsafeEntities[j];
+					if(!movingEnt->bIsInSafePosition) {
+						movingEnt->bIsStuck = true;
+						movingEnt->ProcessCollision();
+						movingEnt->GetMatrix().UpdateRW();
+						movingEnt->UpdateRwFrame();
+						if(!movingEnt->bIsInSafePosition) { movingEnt->bIsStuck = true; }
+					}
+				}
+				if(!s_unsafeOverflow)
+					CompactUnsafeEntities();
+			}
+			if(s_unsafeOverflow) {
+				for(CPtrNode *node = ms_listMovingEntityPtrs.first; node; node = node->next) {
+					CEntity *movingEnt = (CEntity *)node->item;
+					if(!movingEnt->bIsInSafePosition) {
+						movingEnt->bIsStuck = true;
+						movingEnt->ProcessCollision();
+						movingEnt->GetMatrix().UpdateRW();
+						movingEnt->UpdateRwFrame();
+						if(!movingEnt->bIsInSafePosition) { movingEnt->bIsStuck = true; }
+					}
+				}
+			}
+			bSecondShift = false;
+			if(!s_unsafeOverflow) {
+				for(int32 j = 0; j < s_unsafeCount && !s_unsafeOverflow; j++) {
+					CEntity *movingEnt = s_unsafeEntities[j];
+					if(!movingEnt->bIsInSafePosition) {
+						movingEnt->ProcessShift();
+						movingEnt->GetMatrix().UpdateRW();
+						movingEnt->UpdateRwFrame();
+						if(!movingEnt->bIsInSafePosition) { movingEnt->bIsStuck = true; }
+					}
+				}
+				if(!s_unsafeOverflow)
+					CompactUnsafeEntities();
+			}
+			if(s_unsafeOverflow) {
+				for(CPtrNode *node = ms_listMovingEntityPtrs.first; node; node = node->next) {
+					CEntity *movingEnt = (CEntity *)node->item;
+					if(!movingEnt->bIsInSafePosition) {
+						movingEnt->ProcessShift();
+						movingEnt->GetMatrix().UpdateRW();
+						movingEnt->UpdateRwFrame();
+						if(!movingEnt->bIsInSafePosition) { movingEnt->bIsStuck = true; }
+					}
+				}
+			}
+			bSecondShift = true;
+			if(!s_unsafeOverflow) {
+				for(int32 j = 0; j < s_unsafeCount && !s_unsafeOverflow; j++) {
+					CPhysical *movingEnt = (CPhysical *)s_unsafeEntities[j];
+					if(!movingEnt->bIsInSafePosition) {
+						movingEnt->ProcessShift();
+						movingEnt->GetMatrix().UpdateRW();
+						movingEnt->UpdateRwFrame();
+						if(!movingEnt->bIsInSafePosition) {
+							movingEnt->bIsStuck = true;
+							if(movingEnt->GetStatus() == STATUS_PLAYER) {
+								printf("STUCK: Final Step: Player Entity %d Is Stuck\n", movingEnt->GetModelIndex());
+								movingEnt->m_vecMoveSpeed *= Pow(0.707f, CTimer::GetTimeStep());
+								movingEnt->ApplyMoveSpeed();
+								movingEnt->ApplyTurnSpeed();
+							}
+						}
+					}
+				}
+			}
+			if(s_unsafeOverflow) {
+				for(CPtrNode *node = ms_listMovingEntityPtrs.first; node; node = node->next) {
+					CPhysical *movingEnt = (CPhysical *)node->item;
+					if(!movingEnt->bIsInSafePosition) {
+						movingEnt->ProcessShift();
+						movingEnt->GetMatrix().UpdateRW();
+						movingEnt->UpdateRwFrame();
+						if(!movingEnt->bIsInSafePosition) {
+							movingEnt->bIsStuck = true;
+							if(movingEnt->GetStatus() == STATUS_PLAYER) {
+								printf("STUCK: Final Step: Player Entity %d Is Stuck\n", movingEnt->GetModelIndex());
+								movingEnt->m_vecMoveSpeed *= Pow(0.707f, CTimer::GetTimeStep());
+								movingEnt->ApplyMoveSpeed();
+								movingEnt->ApplyTurnSpeed();
+							}
+						}
+					}
+				}
+			}
+			s_trackingUnsafe = false;
 		}
 		for(CPtrNode *node = ms_listMovingEntityPtrs.first; node; node = node->next) {
 			CPed *movingPed = (CPed *)node->item;

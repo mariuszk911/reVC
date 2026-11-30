@@ -261,6 +261,12 @@ CCoronas::Render(void)
 	RwRenderStateSet(rwRENDERSTATEDESTBLEND, (void*)rwBLENDONE);
 
 	for(i = 0; i < NUMCORONAS; i++){
+		if(aCoronas[i].id == 0 &&
+		   !aCoronas[i].hasValue[0] && !aCoronas[i].hasValue[1] &&
+		   !aCoronas[i].hasValue[2] && !aCoronas[i].hasValue[3] &&
+		   !aCoronas[i].hasValue[4] && !aCoronas[i].hasValue[5])
+			continue;
+
 		for(j = 5; j > 0; j--){
 			aCoronas[i].prevX[j] = aCoronas[i].prevX[j-1];
 			aCoronas[i].prevY[j] = aCoronas[i].prevY[j-1];

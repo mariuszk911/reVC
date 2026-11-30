@@ -47,7 +47,9 @@
 #if defined(AMIGAOS)
 #include "amiga_boot.h"
 #include "StreamStats.h"
+#ifdef RW_MINI
 extern "C" void miniTexUniqDump(void);
+#endif
 #endif
 
 bool CStreaming::ms_disableStreaming;
@@ -176,7 +178,7 @@ CStreaming::Init2(void)
 
 	ms_channel[0].state = CHANNELSTATE_IDLE;
 	ms_channel[1].state = CHANNELSTATE_IDLE;
-	for(i = 0; i < 4; i++){
+	for(i = 0; i < STREAMING_CHANNEL_SLOTS; i++){
 		ms_channel[0].streamIds[i] = -1;
 		ms_channel[0].offsets[i] = -1;
 		ms_channel[1].streamIds[i] = -1;
@@ -325,7 +327,9 @@ void
 CStreaming::Shutdown(void)
 {
 #if defined(AMIGAOS)
+#ifdef RW_MINI
 	miniTexUniqDump();
+#endif
 	ssShutdown();
 	{
 		char ssBuf[96];
@@ -1182,7 +1186,7 @@ CStreaming::RemoveModel(int32 id)
 			DecrementRef(id);
 		ms_aInfoForModel[id].RemoveFromList();
 	}else if(ms_aInfoForModel[id].m_loadState == STREAMSTATE_READING){
-		for(i = 0; i < 4; i++){
+		for(i = 0; i < STREAMING_CHANNEL_SLOTS; i++){
 			if(ms_channel[0].streamIds[i] == id)
 				ms_channel[0].streamIds[i] = -1;
 			if(ms_channel[1].streamIds[i] == id)
@@ -1526,7 +1530,7 @@ CStreaming::IsTxdUsedByRequestedModels(int32 txdId)
 			return true;
 	}
 
-	for(i = 0; i < 4; i++){
+	for(i = 0; i < STREAMING_CHANNEL_SLOTS; i++){
 		streamId = ms_channel[0].streamIds[i];
 		if(streamId != -1 && streamId < STREAM_OFFSET_TXD &&
 		   CModelInfo::GetModelInfo(streamId)->GetTxdSlot() == txdId)
@@ -1554,7 +1558,7 @@ CStreaming::AreAnimsUsedByRequestedModels(int32 animId)
 			return true;
 	}
 
-	for(i = 0; i < 4; i++){
+	for(i = 0; i < STREAMING_CHANNEL_SLOTS; i++){
 		streamId = ms_channel[0].streamIds[i];
 		if(streamId != -1 && streamId < STREAM_OFFSET_TXD &&
 		   CModelInfo::GetModelInfo(streamId)->GetAnimFileIndex() == animId)
@@ -2193,11 +2197,11 @@ CStreaming::RequestModelStream(int32 ch)
 		ms_bLoadingBigModel = true;
 	}
 
-	// Load up to 4 adjacent files
+	// Load up to STREAMING_CHANNEL_SLOTS adjacent files
 	haveBigFile = 0;
 	havePed = 0;
 	totalSize = 0;
-	for(i = 0; i < 4; i++){
+	for(i = 0; i < STREAMING_CHANNEL_SLOTS; i++){
 		// no more files we can read
 		if(streamId == -1 || ms_aInfoForModel[streamId].m_loadState != STREAMSTATE_INQUEUE)
 			break;
@@ -2249,7 +2253,7 @@ CStreaming::RequestModelStream(int32 ch)
 	int ssBatchFiles = i;	// i is clobbered by the slot-clearing loop below
 #endif
 	// clear remaining slots
-	for(; i < 4; i++)
+	for(; i < STREAMING_CHANNEL_SLOTS; i++)
 		ms_channel[ch].streamIds[i] = -1;
 #if defined(AMIGAOS)
 	if(ssBatchFiles > 0)
@@ -2291,7 +2295,7 @@ CStreaming::ProcessLoadingChannel(int32 ch)
 		ms_channel[ch].streamIds[0] = -1;
 	}else{
 		ms_channel[ch].state = CHANNELSTATE_IDLE;
-		for(i = 0; i < 4; i++){
+		for(i = 0; i < STREAMING_CHANNEL_SLOTS; i++){
 			id = ms_channel[ch].streamIds[i];
 			if(id == -1)
 				continue;
@@ -2327,7 +2331,7 @@ CStreaming::ProcessLoadingChannel(int32 ch)
 	if(ms_bLoadingBigModel && ms_channel[ch].state != CHANNELSTATE_STARTED){
 		ms_bLoadingBigModel = false;
 		// reset channel 1 after loading a big model
-		for(i = 0; i < 4; i++)
+		for(i = 0; i < STREAMING_CHANNEL_SLOTS; i++)
 			ms_channel[1].streamIds[i] = -1;
 		ms_channel[1].state = CHANNELSTATE_IDLE;
 	}
@@ -2376,6 +2380,66 @@ CStreaming::LoadRequestedModels(void)
 {
 	static int currentChannel = 0;
 
+#if defined(AMIGAOS)
+	// Service both channels and drain completed reads/large-model continuations
+	// within a bounded per-frame budget so buildings and TXDs stream in fast
+	// without causing frame hitches.
+	// Invariants:
+	// - Never touch channel 1 while ms_bLoadingBigModel is true (channel 0 borrows
+	//   channel 1's buffer).
+	// - Never call ProcessLoadingChannel on the other channel while either channel
+	//   is in CHANNELSTATE_STARTED (ClumpRead/TexRead use singleton global state).
+	// - Stop immediately if ms_channelError != -1 so a second error cannot overwrite it.
+	const unsigned int kFrameBudgetUs = 4000;
+	const unsigned int tStart = amiga_boot_us();
+
+	for(int pass = 0; pass < 4; pass++){
+		bool madeProgress = false;
+		int startCh = ms_bLoadingBigModel ? 0 : currentChannel;
+		int numCh = ms_bLoadingBigModel ? 1 : 2;
+
+		for(int n = 0; n < numCh; n++){
+			if(ms_channelError != -1)
+				break;
+
+			int ch = (startCh + n) & 1;
+			if(ch == 1 && ms_bLoadingBigModel)
+				continue;
+
+			int otherCh = 1 - ch;
+			bool otherStarted = (ms_channel[otherCh].state == CHANNELSTATE_STARTED);
+
+			if(!otherStarted &&
+			   (ms_channel[ch].state == CHANNELSTATE_READING ||
+			    ms_channel[ch].state == CHANNELSTATE_STARTED)){
+				if(ProcessLoadingChannel(ch))
+					madeProgress = true;
+				if(ms_channelError != -1)
+					break;
+			}
+
+			if(ms_channel[ch].state == CHANNELSTATE_IDLE){
+				if(ms_endRequestedList.m_prev != &ms_startRequestedList){
+					RequestModelStream(ch);
+					if(ms_channel[ch].state != CHANNELSTATE_IDLE)
+						madeProgress = true;
+				}
+			}
+		}
+
+		if(!madeProgress || ms_channelError != -1)
+			break;
+		if((unsigned int)(amiga_boot_us() - tStart) >= kFrameBudgetUs)
+			break;
+	}
+
+	if(ms_bLoadingBigModel || ms_channel[0].state == CHANNELSTATE_STARTED)
+		currentChannel = 0;
+	else if(ms_channel[1].state == CHANNELSTATE_STARTED)
+		currentChannel = 1;
+	else
+		currentChannel = 1 - currentChannel;
+#else
 	// We can't read with channel 1 while channel 0 is using its buffer
 	if(ms_bLoadingBigModel)
 		currentChannel = 0;
@@ -2393,6 +2457,7 @@ CStreaming::LoadRequestedModels(void)
 		if(ms_channel[currentChannel].state != CHANNELSTATE_STARTED)
 			currentChannel = 1 - currentChannel;
 	}
+#endif
 }
 
 
@@ -2517,7 +2582,7 @@ CStreaming::LoadAllRequestedModels(bool priority)
 	}
 
 	ms_bLoadingBigModel = false;
-	for(i = 0; i < 4; i++){
+	for(i = 0; i < STREAMING_CHANNEL_SLOTS; i++){
 		ms_channel[1].streamIds[i] = -1;
 		ms_channel[1].offsets[i] = -1;
 	}
@@ -2597,7 +2662,7 @@ CStreaming::LoadAllRequestedModels(bool priority)
 	}
 
 	ms_bLoadingBigModel = false;
-	for(i = 0; i < 4; i++){
+	for(i = 0; i < STREAMING_CHANNEL_SLOTS; i++){
 		ms_channel[1].streamIds[i] = -1;
 		ms_channel[1].offsets[i] = -1;
 	}

@@ -77,6 +77,7 @@ public:
 	static CSector *GetSector(int x, int y) { if (x > NUMSECTORS_X - 1 || y > NUMSECTORS_Y - 1) return &ms_aSectors[0][0]; return &ms_aSectors[y][x]; }
 	static CPtrList &GetBigBuildingList(eLevelName i) { return ms_bigBuildingsList[i]; }
 	static CPtrList &GetMovingEntityList(void) { return ms_listMovingEntityPtrs; }
+	static void NotifyUnsafe(CEntity *ent);
 	static uint16 GetCurrentScanCode(void) { return ms_nCurrentScanCode; }
 	static void AdvanceCurrentScanCode(void){
 		if(++CWorld::ms_nCurrentScanCode == 0){

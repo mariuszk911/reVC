@@ -12,7 +12,11 @@
 #include "platform.h"		// psCameraShowRaster
 #include "amiga_boot.h"		// amiga_boot_log/ms/us/poll_events/should_quit/yield
 
+#ifdef RW_OGLES2
+#include "ogles2/rwogles2host.h"
+#else
 #include "mini/rwminihost.h"	// rwminiGetFrameStats (device texture cap)
+#endif
 
 #include "GitSHA1.h"		// g_GIT_SHA1 (build ID line and seed)
 #include "C64Intro.h"		// pure model: timing, geometry, Screen/State
@@ -71,9 +75,15 @@ private:
 bool
 C64ScreenTexture::Create(void)
 {
+#ifdef RW_OGLES2
+	RwOgles2Stats stats;
+
+	rwogles2GetFrameStats(&stats);
+#else
 	RwMiniStats stats;
 
 	rwminiGetFrameStats(&stats);
+#endif
 	if(stats.maxTextureSize > 0 &&
 	   ((unsigned)c64intro::kScreenW > stats.maxTextureSize ||
 	    (unsigned)c64intro::kScreenH > stats.maxTextureSize)){

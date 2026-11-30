@@ -16,6 +16,7 @@ See --help for the overridable knobs (CPU, FPU, PISTORM3D, LIBRW_PLATFORM, jobs)
 """
 
 import argparse
+import copy
 import hashlib
 import os
 import re
@@ -101,6 +102,11 @@ def discover_librw_sources(platform):
         if os.path.isdir(mini):
             out += [os.path.join(mini, n) for n in sorted(os.listdir(mini))
                     if n.endswith(".cpp")]
+    elif platform == "OGLES2":
+        ogles2 = os.path.join(src, "ogles2")
+        if os.path.isdir(ogles2):
+            out += [os.path.join(ogles2, n) for n in sorted(os.listdir(ogles2))
+                    if n.endswith(".cpp")]
     return out
 
 
@@ -152,6 +158,40 @@ def verify_libfix(map_path, label=""):
     return True
 
 
+def build_ogles2_import_lib(cc, cross, cpu, ogles2_sdk, libfile):
+    """Build libogles2.a from build/amigaos/ogles2-client/ if missing."""
+    src_dir = os.path.join(HERE, "ogles2-client")
+    inc_dir = os.path.join(ogles2_sdk, "include")
+    if not os.path.isfile(os.path.join(inc_dir, "proto", "ogles2.h")):
+        print("ERROR: ogles2 SDK headers not found at %s" % inc_dir)
+        return False
+    out_dir = os.path.dirname(libfile)
+    os.makedirs(out_dir, exist_ok=True)
+    objs = []
+    cflags = ["-O2", "-m%s" % cpu, "-mhard-float", "-mcrt=nix20",
+              "-fno-builtin", "-I" + inc_dir]
+    for name in ("agl", "ogles2_open", "agl_gen", "procaddr"):
+        src = os.path.join(src_dir, name + ".c")
+        obj = os.path.join(out_dir, name + ".o")
+        p = subprocess.run([cc] + cflags + ["-c", src, "-o", obj])
+        if p.returncode != 0:
+            return False
+        objs.append(obj)
+    lvo_src = os.path.join(src_dir, "lvo.s")
+    lvo_obj = os.path.join(out_dir, "lvo.o")
+    p = subprocess.run([cc, "-m%s" % cpu, "-mhard-float", "-c", lvo_src, "-o", lvo_obj])
+    if p.returncode != 0:
+        return False
+    objs.append(lvo_obj)
+    if os.path.isfile(libfile):
+        os.remove(libfile)
+    p = subprocess.run([cross + "ar", "rcs", libfile] + objs)
+    if p.returncode != 0 or not os.path.isfile(libfile):
+        return False
+    print("built ogles2 import library: %s" % libfile)
+    return True
+
+
 def main():
     ap = argparse.ArgumentParser(description=__doc__,
                                  formatter_class=argparse.RawDescriptionHelpFormatter)
@@ -166,24 +206,33 @@ def main():
                     default=os.cpu_count() or 4)
     ap.add_argument("--cpu", default=os.environ.get("CPU", "68040"))
     ap.add_argument("--fpu", default=os.environ.get("FPU", "68881"))
-    ap.add_argument("--platform", default=os.environ.get("LIBRW_PLATFORM", "MINI"))
-    ap.add_argument("--render", choices=("pistorm3d",),
-                    default=os.environ.get("RENDER", "pistorm3d"),
-                    help="MiniGL render platform; selects the SDK linked and "
-                         "the staging directory reVc_<render>")
+    ap.add_argument("--platform", default=os.environ.get("LIBRW_PLATFORM", ""))
+    ap.add_argument("--render", choices=("minigl", "ogles2", "all"),
+                    default=os.environ.get("RENDER", "minigl"),
+                    help="Render platform (minigl, ogles2, or all); selects the "
+                         "SDK linked, binary name reVC-<render>, and staging "
+                         "directory reVc_<render>")
     ap.add_argument("--opt", default=os.environ.get("OPT", "-O2"))
     ap.add_argument("--lean", action="store_true",
-                    default=os.environ.get("FP_LEAN", "").lower() in
-                            ("1", "yes", "true", "on"),
-                    help="compile out the detailed frame-profiler spans "
-                         "(REVC_FP_LEAN); REVC_PROFILE=1 then reports frame/fps "
-                         "only")
+                    default=os.environ.get("FP_LEAN", "1").lower() not in
+                            ("0", "no", "false", "off"),
+                    help="compile out detailed frame-profiler spans "
+                         "(REVC_FP_LEAN, enabled by default)")
+    ap.add_argument("--full-profiler", dest="lean", action="store_false",
+                    help="include detailed per-span frame-profiler (disables "
+                         "REVC_FP_LEAN)")
     ap.add_argument("--cross", default=os.environ.get("CROSS", "m68k-amigaos-"))
     ap.add_argument("--pistorm3d", default=os.environ.get("PISTORM3D",
                     os.path.join(ROOT, "PiStorm3D", "SDK")),
                     help="minigl.library 29.x client SDK root: expects "
                          "minigl-shared-library/include/ (headers, with backend/ a "
                          "sibling) and lib/libminigl.a (import library)")
+    ap.add_argument("--ogles2", default=os.environ.get("OGLES2_SDK",
+                    os.path.join(ROOT, "sdks", "ogles2", "SDK")),
+                    help="ogles2.library SDK root (include/)")
+    ap.add_argument("--ogles2-lib", default=os.environ.get("OGLES2_LIB",
+                    os.path.join(HERE, "ogles2-client-build", "libogles2.a")),
+                    help="libogles2.a import library built for -mcrt=nix20 -mhard-float")
     ap.add_argument("--gamefiles", default=os.environ.get("GAMEFILES",
                     os.path.join(ROOT, "gamefiles")),
                     help="overlay directory copied into the staging output")
@@ -198,6 +247,21 @@ def main():
                     help="override path to libnix swapstack.o")
     ap.add_argument("--libnix-fix", default=os.environ.get("LIBNIX_FIX", ""))
     args = ap.parse_args()
+
+    if args.render == "all":
+        for r in ("minigl", "ogles2"):
+            sub = copy.copy(args)
+            sub.render = r
+            sub.platform = ""
+            sub.outdir = ""
+            build_target(sub)
+        return
+    build_target(args)
+
+
+def build_target(args):
+    if not args.platform:
+        args.platform = "OGLES2" if args.render == "ogles2" else "MINI"
 
     cc = args.cross + "gcc"
     cxx = args.cross + "g++"
@@ -298,9 +362,13 @@ def main():
     # (minigl-shared-library/include): OpenGL-valued GL_* enums and the
     # <proto/minigl.h> dispatch API.
     includes = ["-I" + d for d in src_include_dirs()]
-    includes += ["-I" + gen,
-                 "-I" + os.path.join(args.pistorm3d,
-                                     "minigl-shared-library", "include")]
+    if args.render == "ogles2":
+        includes += ["-I" + gen,
+                     "-I" + os.path.join(args.ogles2, "include")]
+    else:
+        includes += ["-I" + gen,
+                     "-I" + os.path.join(args.pistorm3d,
+                                         "minigl-shared-library", "include")]
 
     os.makedirs(gen, exist_ok=True)
 
@@ -488,13 +556,21 @@ def main():
     ldflags = ["-m%s" % args.cpu, "-m%s" % args.fpu, "-mhard-float",
                "-mcrt=nix20",
                "-Wl,-Map=" + os.path.join(HERE, "reVC-%s.map" % args.render)]
-    libs = ["-L" + os.path.join(args.pistorm3d, "lib"), "-lminigl", "-lm"]
-    libfile = os.path.join(args.pistorm3d, "lib", "libminigl.a")
-    if not os.path.isfile(libfile):
-        print("ERROR: PiStorm3D import library not found: %s" % libfile)
-        print("       Set --pistorm3d to the minigl.library 29.x SDK root "
-              "(containing lib/ and minigl-shared-library/include/).")
-        sys.exit(1)
+    if args.render == "ogles2":
+        libfile = args.ogles2_lib
+        if not os.path.isfile(libfile):
+            if not build_ogles2_import_lib(cc, args.cross, args.cpu, args.ogles2, libfile):
+                print("ERROR: failed to build ogles2 import library: %s" % libfile)
+                sys.exit(1)
+        libs = [libfile, "-lm"]
+    else:
+        libs = ["-L" + os.path.join(args.pistorm3d, "lib"), "-lminigl", "-lm"]
+        libfile = os.path.join(args.pistorm3d, "lib", "libminigl.a")
+        if not os.path.isfile(libfile):
+            print("ERROR: PiStorm3D import library not found: %s" % libfile)
+            print("       Set --pistorm3d to the minigl.library 29.x SDK root "
+                  "(containing lib/ and minigl-shared-library/include/).")
+            sys.exit(1)
     cmd = [cxx] + ldflags + ["-o", target] + objs + extra + libs
     p = subprocess.run(cmd)
     if p.returncode != 0:

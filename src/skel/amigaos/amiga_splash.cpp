@@ -12,7 +12,11 @@
 #include "platform.h"		// psCameraShowRaster
 #include "amiga_boot.h"		// amiga_boot_log/ms/poll_events/should_quit
 
+#ifdef RW_OGLES2
+#include "ogles2/rwogles2host.h"
+#else
 #include "mini/rwminihost.h"	// rwminiGetFrameStats (device texture cap)
+#endif
 
 #include "SplashScreen.h"	// splash::FitCentred / OverlayAlpha / timing
 #include "AmigaSplash.h"
@@ -59,7 +63,11 @@ LogoTexture::Load(void)
 {
 	unsigned char *rgba = nil;
 	unsigned int w = 0, h = 0;
+#ifdef RW_OGLES2
+	RwOgles2Stats stats;
+#else
 	RwMiniStats stats;
+#endif
 	RwImage *image;
 	RwRaster *raster;
 	int32 rw = 0, rh = 0, depth = 0, format = 0;
@@ -72,7 +80,11 @@ LogoTexture::Load(void)
 	// The MINI texture path does not downscale images it creates via
 	// RwRasterSetFromImage, so one larger than the device cap would fail to
 	// upload. Fail soft instead.
+#ifdef RW_OGLES2
+	rwogles2GetFrameStats(&stats);
+#else
 	rwminiGetFrameStats(&stats);
+#endif
 	if(stats.maxTextureSize > 0 &&
 	   (w > stats.maxTextureSize || h > stats.maxTextureSize)){
 		amiga_boot_log("splash: logo too large for this device, skipping");

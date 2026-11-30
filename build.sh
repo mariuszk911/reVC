@@ -35,7 +35,8 @@ Environment: PISTORM3D, IMAGE, CROSS, CPU, FPU, LIBRW_PLATFORM, RENDER, OPT,
 STACK, GAMEFILES, OUTDIR, SWAPSTACK, LIBNIX_FIX, FP_LEAN.
 
 FP_LEAN=1 compiles the detailed frame-profiler spans out (REVC_PROFILE=1 then
-reports frame/fps only); it is off by default.
+reports frame/fps only); it is on by default (pass --full-profiler or FP_LEAN=0
+to disable). Use --render minigl|ogles2|all to choose the renderer.
 EOF
 			exit 0 ;;
 		*) break ;;
@@ -65,10 +66,10 @@ fi
 # Effective settings, forwarded explicitly to the container paths.
 CPU=${CPU:-68040}
 FPU=${FPU:-68881}
-LIBRW_PLATFORM=${LIBRW_PLATFORM:-MINI}
-RENDER=${RENDER:-pistorm3d}
+LIBRW_PLATFORM=${LIBRW_PLATFORM:-}
+RENDER=${RENDER:-minigl}
 OPT=${OPT:--O2}
-FP_LEAN=${FP_LEAN:-}
+FP_LEAN=${FP_LEAN:-1}
 STACK=${STACK:-2097152}
 GAMEFILES=${GAMEFILES:-$ROOT/gamefiles}
 case $GAMEFILES in
@@ -176,8 +177,10 @@ fi
 # Artifacts from older root-run containers are not writable by the invoking
 # user (and would make --clean fail); hand them over once.
 STALE_OWNER=0
-for p in obj gen reVC-pistorm3d reVC-pistorm3d.db reVC-pistorm3d.map \
-	reVc_pistorm3d/reVC reVc_pistorm3d/reVC.db; do
+for p in obj gen reVC-minigl reVC-minigl.db reVC-minigl.map \
+	reVC-ogles2 reVC-ogles2.db reVC-ogles2.map \
+	reVc_minigl/reVC-minigl reVc_minigl/reVC-minigl.db \
+	reVc_ogles2/reVC-ogles2 reVc_ogles2/reVC-ogles2.db; do
 	if [ -e "$ROOT/build/amigaos/$p" ] && [ ! -w "$ROOT/build/amigaos/$p" ]; then
 		STALE_OWNER=1
 		break

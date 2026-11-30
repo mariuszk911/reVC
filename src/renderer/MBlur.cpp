@@ -421,6 +421,11 @@ CMBlur::OverlayRender(RwCamera *cam, RwRaster *raster, RwRGBA color, int32 type,
 	// degenerates to the plain no-trails overlay instead of sampling an
 	// uninitialised camera texture.
 	bool blurActive = MotionBlurOn && ms_bFrontBufferValid;
+	int DrunkBlurAlpha = 175.0f * Drunkness;
+
+	if(!blurActive && DrunkBlurAlpha == 0 &&
+	   (type == MOTION_BLUR_SNIPER || pBufVertCount == 0))
+		return;
 
 	DefinedState();
 
@@ -524,7 +529,6 @@ CMBlur::OverlayRender(RwCamera *cam, RwRaster *raster, RwRGBA color, int32 type,
 		}
 	}
 
-	int DrunkBlurAlpha = 175.0f * Drunkness;
 	if(DrunkBlurAlpha != 0){
 		RwRenderStateSet(rwRENDERSTATESRCBLEND, (void*)rwBLENDSRCALPHA);
 		RwRenderStateSet(rwRENDERSTATEDESTBLEND, (void*)rwBLENDINVSRCALPHA);
@@ -646,6 +650,9 @@ CMBlur::AddRenderFx(RwCamera *cam, RwRect *rect, float z, FxType type)
 void
 CMBlur::OverlayRenderFx(RwCamera *cam, RwRaster *frontBuf)
 {
+	if(pBufVertCount == 0)
+		return;
+
 	bool drawWaterDrops = false;
 	RwIm2DVertex verts[4];
 	int red = (0.75f*CTimeCycle::GetDirectionalRed() + CTimeCycle::GetAmbientRed())*0.55f * 255;

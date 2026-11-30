@@ -159,6 +159,19 @@ CPointLights::RenderFogEffect(void)
 	if(CCutsceneMgr::IsRunning())
 		return;
 
+	bool anyFog = false;
+	for(i = 0; i < NumLights; i++){
+		if(aLights[i].fogType == FOG_NORMAL || aLights[i].fogType == FOG_ALWAYS){
+			fogginess = aLights[i].fogType == FOG_NORMAL ? CWeather::Foggyness : 1.0f;
+			if(fogginess != 0.0f){
+				anyFog = true;
+				break;
+			}
+		}
+	}
+	if(!anyFog)
+		return;
+
 	PUSH_RENDERGROUP("CPointLights::RenderFogEffect");
 
 	RwRenderStateSet(rwRENDERSTATEZWRITEENABLE, (void*)FALSE);

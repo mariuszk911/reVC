@@ -1,10 +1,12 @@
 #!/usr/bin/env python3
 """Assemble the AmigaOS test overlay for a render platform.
 
-The output directory (`reVc_pistorm3d`) is an overlay for a GTA Vice City (PC,
-v1.0) installation: the reVC binary and the `gamefiles/` data overrides reVC
-ships. minigl.library is required at runtime but is not staged. See FILES.txt
-and INSTALL.txt in the output directory.
+The output directory (`reVc_minigl` or `reVc_ogles2`) is an overlay for a GTA
+Vice City (PC, v1.0) installation: the `reVC-<render>` binary, its `.db` symbol
+sidecar, its `.info` Workbench icon (copied from `build/amigaos/reVC.info`), and
+the `gamefiles/` data overrides reVC ships. The graphics library (`minigl.library`
+or `ogles2.library`) is required at runtime in `LIBS:` and is not staged. See
+FILES.txt and INSTALL.txt in the output directory.
 
 Used by build.py (default) and by `make stage` in build/amigaos/Makefile.
 """
@@ -61,9 +63,14 @@ def stage(render, outdir, binpath, bin_db, gamefiles,
     os.makedirs(outdir, exist_ok=True)
     staged = []
 
-    # 1) game binary (stripped) + symbol copy for crash/remote debugging
-    _copy(outdir, binpath, "reVC", staged)
-    _copy(outdir, bin_db, "reVC.db", staged)
+    exe_name = "reVC-%s" % render
+    exe_db = exe_name + ".db"
+    exe_info = exe_name + ".info"
+
+    # 1) game binary (stripped), symbol copy, and shared Workbench icon
+    _copy(outdir, binpath, exe_name, staged)
+    _copy(outdir, bin_db, exe_db, staged)
+    _copy(outdir, os.path.join(HERE, "reVC.info"), exe_info, staged)
 
     # The MiniGL runtime is a system requirement in LIBS:, not part of this
     # overlay. Remove a stale copy left by older stage runs.
@@ -80,6 +87,15 @@ def stage(render, outdir, binpath, bin_db, gamefiles,
     elif not quiet:
         print("WARNING: gamefiles directory not found: %s" % gamefiles)
 
+    # 2b) precompiled ogles2 shaders (if any)
+    if render == "ogles2":
+        shaders_dir = os.path.join(HERE, "ogles2-shaders")
+        if os.path.isdir(shaders_dir):
+            for name in sorted(os.listdir(shaders_dir)):
+                if name.endswith((".v3dp", ".v3dw", ".v3da", ".v3ds")):
+                    _copy(outdir, os.path.join(shaders_dir, name),
+                          os.path.join("shaders", name), staged)
+
     # 3) FILES.txt - machine-readable file list + required originals
     lines = ["reVC AmigaOS 68k test overlay",
              "render platform : %s" % render,
@@ -91,8 +107,11 @@ def stage(render, outdir, binpath, bin_db, gamefiles,
         lines.append("  %-42s %9d bytes" % (rel, size))
     lines += ["",
               "RUNTIME REQUIREMENTS:"]
+    req_lib = ("ogles2.library 1.3+ in LIBS: (required, not included)"
+               if render == "ogles2" else
+               "minigl.library 29.x in LIBS: (required, not included)")
     for r in [
-        "minigl.library 29.x in LIBS: (required, not included)",
+        req_lib,
         "a PiStorm/Emu68 RTG graphics setup",
     ]:
         lines.append("  " + r)
@@ -105,9 +124,13 @@ def stage(render, outdir, binpath, bin_db, gamefiles,
         f.write("\n".join(lines) + "\n")
 
     # 4) INSTALL.txt - human instructions
-    lib_note = ("This is the PiStorm3D build. minigl.library 29.x is required "
-                "but NOT included; install it in LIBS: (or a directory already "
-                "on the LIBS: search path).")
+    if render == "ogles2":
+        lib_note = ("This is the ogles2 (GLES2) build. ogles2.library 1.3+ is "
+                    "required but NOT included; install it in LIBS:.")
+    else:
+        lib_note = ("This is the MiniGL build. minigl.library 29.x is required "
+                    "but NOT included; install it in LIBS: (or a directory "
+                    "already on the LIBS: search path).")
     install = "\n".join([
         "reVC - GTA Vice City for AmigaOS 68k (%s)" % render,
         "=" * 60,
@@ -136,15 +159,17 @@ def stage(render, outdir, binpath, bin_db, gamefiles,
         "    Set REVC_AHI_MUSIC=0 to disable streams explicitly.",
         "",
         "3. From the game directory on the Amiga, run:",
-        "     reVC",
-        "   (Run from Shell so early startup errors are visible.)",
+        "     %s" % exe_name,
+        "   (Run from Shell so early startup errors are visible, or launch",
+        "    via its Workbench icon %s.)" % exe_info,
         "",
         "4. Output: reVC.log (next to the game); savegames/settings in the",
         "   userfiles/ directory created next to the game.",
         "",
         "Contents of this overlay:",
-        "  reVC           - the game executable (stripped)",
-        "  reVC.db        - same executable with symbols (crash/remote debugging)",
+        "  %-14s - the game executable (stripped)" % exe_name,
+        "  %-14s - same executable with symbols (crash/remote debugging)" % exe_db,
+        "  %-14s - Workbench icon" % exe_info,
         "  models/ neo/ TEXT/ data/ - updated/extra game data (TXDs, GXT, tables)",
         "  gamecontrollerdb.txt     - controller mappings (glfw builds)",
         "  FILES.txt      - file list + required originals",
@@ -160,7 +185,7 @@ def stage(render, outdir, binpath, bin_db, gamefiles,
 
 def main():
     ap = argparse.ArgumentParser(description=__doc__)
-    ap.add_argument("--render", choices=("pistorm3d",), default="pistorm3d")
+    ap.add_argument("--render", choices=("minigl", "ogles2"), default="minigl")
     ap.add_argument("--outdir", required=True)
     ap.add_argument("--bin", required=True, dest="binpath")
     ap.add_argument("--bin-db", default="")

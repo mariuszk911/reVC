@@ -99,15 +99,7 @@ public:
 		return 1.0f / (CrossProduct(pos, dir).MagnitudeSqr()/(m_fTurnMass*t) +
 		               1.0f/(m_fMass*t));
 	}
-	void UnsetIsInSafePosition(void) {
-		m_vecMoveSpeed *= -1.0f;
-		m_vecTurnSpeed *= -1.0f;
-		ApplyTurnSpeed();
-		ApplyMoveSpeed();
-		m_vecMoveSpeed *= -1.0f;
-		m_vecTurnSpeed *= -1.0f;
-		bIsInSafePosition = false;	
-	}
+	void UnsetIsInSafePosition(void);
 
 	const CVector &GetMoveSpeed() { return m_vecMoveSpeed; }
 	void SetMoveSpeed(float x, float y, float z) {
