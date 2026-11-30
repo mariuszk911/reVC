@@ -61,7 +61,7 @@ jobs:
           test -f "$GITHUB_WORKSPACE/sdks/PiStorm3D/SDK/backend/include/v3d_vertex.h"
 
           python3 -I -m zipfile -e ogles2-sdk.zip "$RUNNER_TEMP/sdk/ogles2"
-          ogles_hdr=$(find "$RUNNER_TEMP/sdk/ogles2" -maxdepth 3 -type f -path '*/include/proto/ogles2.h' -print -quit)
+          ogles_hdr=$(find "$RUNNER_TEMP/sdk/ogles2" -type f -path '*/include/proto/ogles2.h' -print -quit)
           [ -n "$ogles_hdr" ] || { echo "include/proto/ogles2.h not found in ogles2 SDK" >&2; exit 1; }
           ogles_root=$(dirname "$(dirname "$(dirname "$ogles_hdr")")")
           rm -rf "$GITHUB_WORKSPACE/sdks/ogles2"
