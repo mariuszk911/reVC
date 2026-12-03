@@ -136,6 +136,7 @@ audio automatically degrades to silent. Streamed audio additionally requires
 | Flag | Default | Description |
 |---|---|---|
 | `REVC_ASYNC_STREAM` | on | Load assets in the background. Set `0` to force the synchronous loader. |
+| `REVC_IMGCACHE` | on | Keep a RAM copy of `gta3.img`, filled in 128 KB pages on first read, so repeat reads skip the SD card. Only used while free Fast RAM stays 400 MB above the image size; otherwise reads go to disk. Set `0` to always read from disk. |
 | `REVC_STREAMSTATS` | off | Periodically log streaming statistics and slow streaming updates. Useful when diagnosing hitches; leave it off for normal play. |
 | `REVC_STREAMSTATS_FRAMES` | `150` | Number of streaming updates between statistics reports. |
 | `REVC_STREAMSTATS_SLOW_MS` | `20` ms | Threshold for reporting a slow streaming update. `0` disables the slow-update lines. |

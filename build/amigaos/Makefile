@@ -203,7 +203,8 @@ EXTRA_OBJS += $(LIBNIX_FIX)
 endif
 
 # ---- Link -----------------------------------------------------------------
-LDFLAGS := $(CPUFLAGS) -mcrt=nix20 -Wl,-Map=$(CURDIR)/reVC-$(RENDER).map
+# --wrap: stdio read buffers own their cache lines (src/skel/amigaos/amiga_iobuf.c)
+LDFLAGS := $(CPUFLAGS) -mcrt=nix20 -Wl,--wrap=fopen -Wl,--wrap=fclose -Wl,-Map=$(CURDIR)/reVC-$(RENDER).map
 # minigl.library import lib (PISTORM3D_LIB).
 LDLIBS  := $(RENDER_LIBS) -lm
 

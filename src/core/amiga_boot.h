@@ -29,6 +29,8 @@ extern "C" int amiga_boot_lockwin(void);
 extern "C" int amiga_boot_texmemlog(void);
 extern "C" int amiga_boot_randomsplash(void);
 extern "C" int amiga_boot_clearcolor(void);
+extern "C" int amiga_boot_imgcache(void);
+extern "C" int amiga_boot_imgverify(void);
 extern "C" int amiga_boot_streamstats(void);
 extern "C" int amiga_boot_streamstats_frames(void);
 extern "C" int amiga_boot_streamstats_slow_ms(void);
@@ -50,6 +52,7 @@ inline int amiga_boot_lockwin(void) { return 0; }
 inline int amiga_boot_texmemlog(void) { return 0; }
 inline int amiga_boot_randomsplash(void) { return 0; }
 inline int amiga_boot_clearcolor(void) { return 0; }
+inline int amiga_boot_imgcache(void) { return 0; }
 inline int amiga_boot_streamstats(void) { return 0; }
 inline int amiga_boot_streamstats_frames(void) { return 0; }
 inline int amiga_boot_streamstats_slow_ms(void) { return 0; }

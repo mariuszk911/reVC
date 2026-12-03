@@ -582,11 +582,33 @@ void CWeather::RenderRainStreaks(void)
 		return;
 	TempBufferIndicesStored = 0;
 	TempBufferVerticesStored = 0;
+#ifdef AMIGAOS
+	// Every streak is a camera-facing quad about 20 units across drawn ~6
+	// units in front of the camera, so each one covers most of the screen
+	// with an additive blend. 35 of them are ~35 full-screen layers of fill,
+	// which at 1920x1080 dominated the frame on PiStorm whenever it rained.
+	// Keep the streak fill at roughly what 640x480 costs by capping how many
+	// may be alive at once, and brighten the survivors so the rain still
+	// reads at a similar density.
+	int numActiveStreaks = 0;
+	for (int i = 0; i < NUM_RAIN_STREAKS; i++)
+		if (Streaks[i].timer)
+			numActiveStreaks++;
+	float screenPixels = (float)SCREEN_WIDTH * (float)SCREEN_HEIGHT;
+	int maxStreaks = NUM_RAIN_STREAKS;
+	if (screenPixels > 640.0f * 480.0f)
+		maxStreaks = Clamp((int)(NUM_RAIN_STREAKS * (640.0f * 480.0f) / screenPixels), 6, NUM_RAIN_STREAKS);
+	float streakBoost = Min(Sqrt((float)NUM_RAIN_STREAKS / maxStreaks), 2.0f);
+#endif
 	for (int i = 0; i < NUM_RAIN_STREAKS; i++) {
 		if (Streaks[i].timer) {
 			float secondsElapsed = (CTimer::GetTimeInMilliseconds() - Streaks[i].timer) / 1024.0f;
-			if (secondsElapsed > STREAK_LIFETIME)
+			if (secondsElapsed > STREAK_LIFETIME) {
 				Streaks[i].timer = 0;
+#ifdef AMIGAOS
+				numActiveStreaks--;
+#endif
+			}
 			else{
 				int intensity;
 				if (secondsElapsed < STREAK_INTEROLATION_TIME)
@@ -595,6 +617,9 @@ void CWeather::RenderRainStreaks(void)
 					intensity = (STREAK_LIFETIME - secondsElapsed) * 0.25f * base_intensity / STREAK_INTEROLATION_TIME;
 				else
 					intensity = base_intensity * 0.25f;
+#ifdef AMIGAOS
+				intensity = Min((int)(intensity * streakBoost), 255);
+#endif
 				CVector dir = Streaks[i].direction;
 				dir.Normalise();
 				CVector pos = Streaks[i].position + secondsElapsed * Streaks[i].direction;
@@ -606,8 +631,15 @@ void CWeather::RenderRainStreaks(void)
 #endif
 			}
 		}
-		else if ((CGeneral::GetRandomNumber() & 0xF00) == 0){
+		else if ((CGeneral::GetRandomNumber() & 0xF00) == 0
+#ifdef AMIGAOS
+			 && numActiveStreaks < maxStreaks
+#endif
+			){
 			// 1/16 probability
+#ifdef AMIGAOS
+			numActiveStreaks++;
+#endif
 			Streaks[i].direction = CVector(0.0f, 0.0f, -12.0f);
 			Streaks[i].position = 6.0f * TheCamera.GetForward() + TheCamera.GetPosition() + CVector(-1.8f * Streaks[i].direction.x, -1.8f * Streaks[i].direction.y, 8.0f);
 			if (!CCutsceneMgr::IsRunning()) {

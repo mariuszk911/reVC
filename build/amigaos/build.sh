@@ -71,15 +71,6 @@ if [ "$expect_render" = 1 ]; then
 	exit 1
 fi
 
-if [ "$RENDER" = all ]; then
-	for r in minigl ogles2; do
-		RENDER="$r" LIBRW_PLATFORM="" OUTDIR="" FP_LEAN="$FP_LEAN" "$0" --"$MODE" $MAKE_ARGS
-	done
-	exit 0
-fi
-
-LIBRW_PLATFORM=${LIBRW_PLATFORM:-}
-
 if [ "$MODE" = auto ]; then
 	if command -v m68k-amigaos-gcc >/dev/null 2>&1; then
 		MODE=native
@@ -91,6 +82,15 @@ if [ "$MODE" = auto ]; then
 		exit 1
 	fi
 fi
+
+if [ "$RENDER" = all ]; then
+	for r in minigl ogles2; do
+		RENDER="$r" LIBRW_PLATFORM="" OUTDIR="" FP_LEAN="$FP_LEAN" "$0" --"$MODE" $MAKE_ARGS
+	done
+	exit 0
+fi
+
+LIBRW_PLATFORM=${LIBRW_PLATFORM:-}
 
 if [ ! -f "$ROOT/vendor/librw/src/engine.cpp" ]; then
 	echo "warning: vendor/librw is not populated; run:" >&2
@@ -109,8 +109,11 @@ fi
 if [ "$MODE" = native ]; then
 	set -- RENDER="$RENDER" PISTORM3D="$PISTORM3D" \
 		GAMEFILES="$GAMEFILES" \
-		LIBRW_PLATFORM="$LIBRW_PLATFORM" CPU="$CPU" FPU="$FPU" \
+		CPU="$CPU" FPU="$FPU" \
 		STACK="$STACK"
+	if [ -n "$LIBRW_PLATFORM" ]; then
+		set -- "$@" LIBRW_PLATFORM="$LIBRW_PLATFORM"
+	fi
 	if [ -n "$OUTDIR" ]; then
 		set -- "$@" OUTDIR="$OUTDIR"
 	fi
@@ -143,8 +146,11 @@ C_GAMEFILES=$(to_container "$GAMEFILES")
 
 set -- RENDER="$RENDER" PISTORM3D="$C_PISTORM3D" \
 	GAMEFILES="$C_GAMEFILES" \
-	LIBRW_PLATFORM="$LIBRW_PLATFORM" CPU="$CPU" FPU="$FPU" \
+	CPU="$CPU" FPU="$FPU" \
 	STACK="$STACK"
+if [ -n "$LIBRW_PLATFORM" ]; then
+	set -- "$@" LIBRW_PLATFORM="$LIBRW_PLATFORM"
+fi
 if [ -n "$OUTDIR" ]; then
 	set -- "$@" OUTDIR="$OUTDIR"
 fi

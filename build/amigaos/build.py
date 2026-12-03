@@ -555,6 +555,7 @@ def build_target(args):
     extra = ([args.libnix_fix] if args.libnix_fix else []) + stack_objs
     ldflags = ["-m%s" % args.cpu, "-m%s" % args.fpu, "-mhard-float",
                "-mcrt=nix20",
+               "-Wl,--wrap=fopen", "-Wl,--wrap=fclose",
                "-Wl,-Map=" + os.path.join(HERE, "reVC-%s.map" % args.render)]
     if args.render == "ogles2":
         libfile = args.ogles2_lib

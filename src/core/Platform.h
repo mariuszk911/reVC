@@ -42,6 +42,11 @@ bool CanRenderTransparentWater(void);
 // fields are zero while the profiler is off. PC/reference builds zero it.
 void MiniStats(RwMiniStats &out);
 
+// One line describing the render backend's texture/geometry state (live and
+// uploaded textures, GL errors, vertex-array setup). Empty where unavailable.
+// Used by the streaming marker (StreamStats.cpp); cheap, no logging.
+void RendererSnapshot(char *buf, int size);
+
 }
 
 #endif /* __GTA_PLATFORM_H__ */

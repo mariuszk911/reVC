@@ -53,16 +53,19 @@
 #include "GitSHA1.h"
 #include "FrameProfile.h"
 #include "amiga_boot.h"
+#include "StreamStats.h"
+#include "xbox360w/xbox360w.h"	// xbox360w.class pad state (see src/skel/amigaos/xbox360w)
+#include "unipad/unipad.h"	// unipad.class pad state (MPL-2.0, see src/skel/amigaos/unipad)
 
-#define REVC_AMIGA_VERSION "0.9.1"
+#define REVC_AMIGA_VERSION "0.9.2"
 extern "C" const char revc_ver_tag[] __attribute__((used)) =
 	"$VER: reVC " REVC_AMIGA_VERSION " (" __DATE__ ")";
 #ifdef RW_OGLES2
 #include "ogles2/rwogles2host.h"
-#include "AmigaVideo.h"
 #else
 #include "mini/rwminihost.h"	// librw MINI host interface (options + services)
 #endif
+#include "AmigaVideo.h"
 
 // ---------------------------------------------------------------------------
 // AmigaOS system headers, deliberately LAST: their proto/inline macros (Read,
@@ -171,6 +174,8 @@ amigaFlags(void)
 	f.randomSplash = amigaEnvBool("REVC_RANDOMSPLASH", 0);
 	f.clearColor = amigaEnvBool("REVC_CLEAR", 0);
 	f.directFetch = amigaEnvBool("REVC_DIRECT", 0);
+	f.imgCache = amigaEnvBool("REVC_IMGCACHE", 1);
+	f.imgVerify = amigaEnvBool("REVC_IMGVERIFY", 0);
 	f.streamStats = amigaEnvBool("REVC_STREAMSTATS", 0);
 	f.streamStatsFrames = amigaEnvInt("REVC_STREAMSTATS_FRAMES", 150, 1, 0x7fffffff);
 	// -1 = unset -> default 20; 0 is a real value (disable slow-frame lines).
@@ -305,38 +310,132 @@ extern "C" int
 rwogles2HostGetModes(int *widths, int *heights, unsigned long *modeIDs, int maxModes)
 {
 	AmigaVideoMode modes[AMIGA_VIDEO_MAX_MODES];
+	// No BestModeID fallback: it returns the nearest mode, not one of the
+	// asked size. The backend adds the requested size itself.
 	int n = amigaVideoGetModes(modes, maxModes, 24);
-	if(n == 0 && GfxBase != nil){
-		static const ULONG fbW[] = { 1024, 640, 800, 1280, 1280, 1600, 1920 };
-		static const ULONG fbH[] = {  768, 480, 600,  720, 1024, 1200, 1080 };
-		for(int i = 0; i < (int)(sizeof(fbW)/sizeof(fbW[0])) && n < maxModes; i++){
-			ULONG id = BestModeID(BIDTAG_NominalWidth, fbW[i],
-			                      BIDTAG_NominalHeight, fbH[i],
-			                      BIDTAG_Depth, 32,
-			                      TAG_DONE);
-			if(id == INVALID_ID)
-				id = BestModeID(BIDTAG_NominalWidth, fbW[i],
-				                BIDTAG_NominalHeight, fbH[i],
-				                BIDTAG_Depth, 24,
-				                TAG_DONE);
-			if(id != INVALID_ID){
-				modes[n].width = (int)fbW[i];
-				modes[n].height = (int)fbH[i];
-				modes[n].modeID = (unsigned long)id;
-				modes[n].depth = 32;
-				n++;
-			}
-		}
-		char lbuf[80];
-		snprintf(lbuf, sizeof(lbuf), "displaydb: BestModeID fallback found %d mode(s)", n);
-		amiga_boot_log(lbuf);
-	}
 	for(int i = 0; i < n; i++){
 		if(widths) widths[i] = modes[i].width;
 		if(heights) heights[i] = modes[i].height;
 		if(modeIDs) modeIDs[i] = modes[i].modeID;
 	}
 	return n;
+}
+
+// Fullscreen target for the ogles2 backend: a screen of the selected mode with
+// a borderless backdrop window. The backend creates its one GL context on
+// such a window (OGLES2_CCT_WINDOW) and retargets it on a mode change, so the
+// screens are opened and closed here rather than by ogles2.library.
+static void
+amigaFsLog(const char *fmt, ...)
+{
+	char buf[160];
+	va_list ap;
+	va_start(ap, fmt);
+	vsnprintf(buf, sizeof(buf), fmt, ap);
+	va_end(ap);
+	amiga_boot_log(buf);
+}
+
+struct AmigaFsTarget
+{
+	struct Window *window;
+	struct Screen *screen;
+	UWORD *blankPointer;	// chip RAM sprite data for an invisible pointer
+};
+
+extern "C" void *
+rwogles2HostOpenFullscreen(int width, int height, const unsigned long *modeIDs, int numModeIDs)
+{
+	if(IntuitionBase == nil || width <= 0 || height <= 0)
+		return nil;
+
+	for(int i = 0; i < numModeIDs; i++){
+		struct DimensionInfo dims;
+		ULONG depth = 24;
+		if(GetDisplayInfoData(nil, (APTR)&dims, sizeof(dims), DTAG_DIMS, (ULONG)modeIDs[i]) &&
+		   dims.MaxDepth > 0)
+			depth = dims.MaxDepth;
+
+		struct Screen *scr = OpenScreenTags(nil,
+			SA_DisplayID, (ULONG)modeIDs[i],
+			SA_Width, (ULONG)width,
+			SA_Height, (ULONG)height,
+			SA_Depth, depth,
+			SA_Type, CUSTOMSCREEN,
+			SA_Quiet, TRUE,
+			SA_ShowTitle, FALSE,
+			SA_Draggable, FALSE,
+			SA_Exclusive, TRUE,
+			SA_Title, (ULONG)"reVC",
+			TAG_DONE);
+		if(scr == nil){
+			amigaFsLog("screen: %dx%d id 0x%08lx depth %lu failed", width, height,
+			         modeIDs[i], (unsigned long)depth);
+			continue;
+		}
+
+		struct Window *win = OpenWindowTags(nil,
+			WA_CustomScreen, (ULONG)scr,
+			WA_Left, 0,
+			WA_Top, 0,
+			WA_Width, (ULONG)scr->Width,
+			WA_Height, (ULONG)scr->Height,
+			WA_Backdrop, TRUE,
+			WA_Borderless, TRUE,
+			WA_Activate, TRUE,
+			WA_RMBTrap, TRUE,
+			WA_ReportMouse, TRUE,
+			WA_SimpleRefresh, TRUE,
+			WA_NoCareRefresh, TRUE,
+			WA_IDCMP, 0,
+			TAG_DONE);
+		if(win == nil){
+			amigaFsLog("screen: backdrop window on 0x%08lx failed", modeIDs[i]);
+			CloseScreen(scr);
+			continue;
+		}
+
+		AmigaFsTarget *t = (AmigaFsTarget *)AllocMem(sizeof(AmigaFsTarget), MEMF_CLEAR);
+		if(t == nil){
+			CloseWindow(win);
+			CloseScreen(scr);
+			return nil;
+		}
+		t->window = win;
+		t->screen = scr;
+		t->blankPointer = (UWORD *)AllocMem(6 * sizeof(UWORD), MEMF_CHIP | MEMF_CLEAR);
+		if(t->blankPointer)
+			SetPointer(win, t->blankPointer, 1, 16, 0, 0);
+		win->UserData = (BYTE *)t;
+		ScreenToFront(scr);
+		ActivateWindow(win);
+		amigaFsLog("screen: opened %dx%d id 0x%08lx depth %lu (window %p)",
+		         (int)scr->Width, (int)scr->Height, modeIDs[i], (unsigned long)depth, win);
+		return win;
+	}
+	return nil;
+}
+
+extern "C" void
+rwogles2HostCloseFullscreen(void *window)
+{
+	struct Window *win = (struct Window *)window;
+	if(win == nil)
+		return;
+	AmigaFsTarget *t = (AmigaFsTarget *)win->UserData;
+	// _psSetVideoMode() has already detached the input handler
+	// (amigaInputWindow = 0); psPostRWinit() repoints Amiga.window and the
+	// handler at the new window before any input is processed.
+	amigaFsLog("screen: closing window %p", win);
+	if(t && t->blankPointer)
+		ClearPointer(win);
+	CloseWindow(win);
+	if(t){
+		CloseScreen(t->screen);
+		if(t->blankPointer)
+			FreeMem(t->blankPointer, 6 * sizeof(UWORD));
+		FreeMem(t, sizeof(AmigaFsTarget));
+	}
 }
 
 extern "C" int
@@ -349,17 +448,33 @@ rwogles2HostGetModeCandidates(int width, int height, unsigned long *modeIDs, int
 		return 0;
 
 	while(n < maxModes && (id = NextDisplayInfo(id)) != (ULONG)INVALID_ID){
+		struct DisplayInfo di;
 		struct DimensionInfo dims;
 		int w, h;
 
-		if(!GetDisplayInfoData(nil, (APTR)&dims, sizeof(dims), DTAG_DIMS, id))
+		if(!GetDisplayInfoData(nil, (APTR)&di, sizeof(di), DTAG_DISP, id) ||
+		   !GetDisplayInfoData(nil, (APTR)&dims, sizeof(dims), DTAG_DIMS, id))
 			continue;
-		if(dims.MaxDepth < 24)
+		if(di.NotAvailable || dims.MaxDepth < 24)
 			continue;
+		if(!(di.PropertyFlags & DIPF_IS_FOREIGN) && id < 0x00100000UL)
+			continue;	// chipset mode (see amigaVideoGetModes)
 		w = (int)dims.Nominal.MaxX - (int)dims.Nominal.MinX + 1;
 		h = (int)dims.Nominal.MaxY - (int)dims.Nominal.MinY + 1;
-		if(w == width && h == height)
-			modeIDs[n++] = (unsigned long)id;
+		if(w != width || h != height)
+			continue;
+		// Widest pixel format first; skip IDs Picasso96 reports as
+		// LUT/hicolour. Each rejected aglCreateContext2 opens and closes a
+		// screen, so trying them in database order cost three per switch.
+		int bits = amigaVideoModeBits(id);
+		if(bits != 0 && bits < 24)
+			continue;
+		int k = n++;
+		while(k > 0 && amigaVideoModeBits(modeIDs[k - 1]) < bits){
+			modeIDs[k] = modeIDs[k - 1];
+			k--;
+		}
+		modeIDs[k] = (unsigned long)id;
 	}
 	if(n == 0){
 		ULONG bid = BestModeID(BIDTAG_NominalWidth, (ULONG)width,
@@ -563,6 +678,20 @@ extern "C" unsigned int
 amiga_boot_profile_ms(void)
 {
 	return (unsigned int)amigaFlags().profileMs;
+}
+
+// RAM-resident gta3.img cache (amiga_stream.c).
+extern "C" int
+amiga_boot_imgcache(void)
+{
+	return amigaFlags().imgCache;
+}
+
+// Debug: re-read every cache-served block from disk and compare.
+extern "C" int
+amiga_boot_imgverify(void)
+{
+	return amigaFlags().imgVerify;
 }
 
 // Streaming diagnostics (src/core/StreamStats.*).
@@ -1055,69 +1184,16 @@ amigaWindowClose(void)
 extern "C" int
 rwminiHostGetModes(int *widths, int *heights, int maxModes)
 {
-	ULONG modeID;
-	int entries = 0;
-	int n = 0;
-	bool truncated = false;
+	AmigaVideoMode modes[AMIGA_VIDEO_MAX_MODES];
+	int n;
 
-	if(widths == nil || heights == nil || maxModes <= 0 || GfxBase == nil)
+	if(widths == nil || heights == nil || maxModes <= 0)
 		return 0;
-
-	// The graphics display database is the same list ScreenMode prefs walks.
-	// It holds one entry per depth/format (and per board), so several entries
-	// share a resolution. The MiniGL backend renders in 32-bit and keys its
-	// synthetic modes by width x height, so collapse duplicates here;
-	// otherwise they spend the caller's maxModes budget before the real list
-	// is built.
-	for(modeID = NextDisplayInfo(INVALID_ID); modeID != INVALID_ID;
-	    modeID = NextDisplayInfo(modeID)){
-		struct DisplayInfo di;
-		struct DimensionInfo dim;
-		int w, h, i;
-
-		if(!GetDisplayInfoData(nil, (APTR)&di, sizeof(di), DTAG_DISP, modeID) ||
-		   !GetDisplayInfoData(nil, (APTR)&dim, sizeof(dim), DTAG_DIMS, modeID))
-			continue;
-
-		w = (int)dim.Nominal.MaxX - (int)dim.Nominal.MinX + 1;
-		h = (int)dim.Nominal.MaxY - (int)dim.Nominal.MinY + 1;
-		if(!(di.PropertyFlags & DIPF_IS_FOREIGN) || w <= 0 || h <= 0 ||
-		   (di.RedBits + di.GreenBits + di.BlueBits < 24 && dim.MaxDepth < 24))
-			continue;
-
-		entries++;
-
-		for(i = 0; i < n; i++)
-			if(widths[i] == w && heights[i] == h)
-				break;
-		if(i < n)
-			continue;	// same resolution, already listed
-
-		if(n >= maxModes){
-			truncated = true;
-			continue;
-		}
-
-		// Keep the returned list ascending by area, then width, so the
-		// frontend and psSelectDevice() see a stable order regardless of how
-		// the database enumerates its entries.
-		i = n;
-		while(i > 0 && (widths[i - 1] * heights[i - 1] > w * h ||
-		                (widths[i - 1] * heights[i - 1] == w * h &&
-		                 widths[i - 1] > w))){
-			widths[i] = widths[i - 1];
-			heights[i] = heights[i - 1];
-			i--;
-		}
-		widths[i] = w;
-		heights[i] = h;
-		n++;
+	n = amigaVideoGetModes(modes, maxModes, 24);
+	for(int i = 0; i < n; i++){
+		widths[i] = modes[i].width;
+		heights[i] = modes[i].height;
 	}
-
-	STARTLOG("displaydb: %d RTG truecolour mode%s, %d unique size%s%s",
-	         entries, entries == 1 ? "" : "s",
-	         n, n == 1 ? "" : "s",
-	         truncated ? " (truncated)" : "");
 	return n;
 }
 
@@ -1511,6 +1587,14 @@ enum {
 	AK_UP = 0x4C, AK_DOWN = 0x4D, AK_RIGHT = 0x4E, AK_LEFT = 0x4F,
 	AK_F1 = 0x50, AK_F2 = 0x51, AK_F3 = 0x52, AK_F4 = 0x53, AK_F5 = 0x54,
 	AK_F6 = 0x55, AK_F7 = 0x56, AK_F8 = 0x57, AK_F9 = 0x58, AK_F10 = 0x59,
+	AK_HELP = 0x5F,
+	// Numeric keypad (A2000/A3000/A4000/A1200-external layouts; UAE and most
+	// PS/2/USB adapters map a PC keypad onto the same codes).
+	AK_NP_0 = 0x0F, AK_NP_1 = 0x1D, AK_NP_2 = 0x1E, AK_NP_3 = 0x1F,
+	AK_NP_4 = 0x2D, AK_NP_5 = 0x2E, AK_NP_6 = 0x2F, AK_NP_PERIOD = 0x3C,
+	AK_NP_7 = 0x3D, AK_NP_8 = 0x3E, AK_NP_9 = 0x3F, AK_NP_MINUS = 0x4A,
+	AK_NP_LPAREN = 0x5A, AK_NP_RPAREN = 0x5B, AK_NP_SLASH = 0x5C,
+	AK_NP_STAR = 0x5D, AK_NP_PLUS = 0x5E,
 	AK_LSHIFT = 0x60, AK_RSHIFT = 0x61, AK_CAPSLOCK = 0x62, AK_CTRL = 0x63,
 	AK_LALT = 0x64, AK_RALT = 0x65
 };
@@ -1560,6 +1644,20 @@ initkeymap(void)
 	keymap[AK_ESC] = rsESC;
 	keymap[AK_RETURN] = rsENTER;
 	keymap[AK_NP_ENTER] = rsPADENTER;
+
+	// Keypad digits use the PC "numlock off" codes the default bindings and
+	// the controls menu expect (helicopter pitch is Num9/Num6, turret aim,
+	// first-person look, fire on Num0, ...). Without these the actions bound
+	// to the keypad were unreachable on the Amiga keyboard.
+	keymap[AK_NP_0] = rsPADINS;   keymap[AK_NP_PERIOD] = rsPADDEL;
+	keymap[AK_NP_1] = rsPADEND;   keymap[AK_NP_2] = rsPADDOWN;
+	keymap[AK_NP_3] = rsPADPGDN;  keymap[AK_NP_4] = rsPADLEFT;
+	keymap[AK_NP_5] = rsPAD5;     keymap[AK_NP_6] = rsPADRIGHT;
+	keymap[AK_NP_7] = rsPADHOME;  keymap[AK_NP_8] = rsPADUP;
+	keymap[AK_NP_9] = rsPADPGUP;
+	keymap[AK_NP_MINUS] = rsMINUS; keymap[AK_NP_PLUS] = rsPLUS;
+	keymap[AK_NP_SLASH] = rsDIVIDE; keymap[AK_NP_STAR] = rsTIMES;
+	keymap[AK_NP_LPAREN] = rsNUMLOCK;
 	keymap[AK_TAB] = rsTAB;
 	keymap[AK_BACKSPACE] = rsBACKSP;
 	keymap[AK_DEL] = rsDEL;
@@ -1589,6 +1687,10 @@ _InputTranslateShiftKeyUpDown(RsKeyCodes *rs)
 	RsKeyboardEventHandler(lshiftStatus ? rsKEYDOWN : rsKEYUP, &(*rs = rsLSHIFT));
 	RsKeyboardEventHandler(rshiftStatus ? rsKEYDOWN : rsKEYUP, &(*rs = rsRSHIFT));
 }
+
+// Help-key marker: true while Help is held, so auto-repeat logs one snapshot.
+// Cleared on key-up and when the window loses focus (a key-up can be lost).
+static bool amigaHelpDown;
 
 static void
 AmigaHandleRawKey(UWORD code)
@@ -1624,6 +1726,18 @@ AmigaHandleRawKey(UWORD code)
 		return;
 	}
 
+	// Help logs a streaming/renderer snapshot (see ssMarker). The game never
+	// sees the key; the key-up is consumed too. Auto-repeat is ignored.
+	if(raw == AK_HELP){
+		if(up)
+			amigaHelpDown = false;
+		else if(!amigaHelpDown){
+			amigaHelpDown = true;
+			ssMarker();
+		}
+		return;
+	}
+
 	ks = (RsKeyCodes)keymap[raw];
 
 	if(raw == AK_LSHIFT)
@@ -1641,10 +1755,145 @@ AmigaHandleRawKey(UWORD code)
 		RsKeyboardEventHandler(rsKEYDOWN, &ks);
 }
 
+// ---------------------------------------------------------------------------
+// Gamepads via unipad.class ("unipad.state") or xbox360w.class ("xbox360w.state")
+// public semaphores, no link-time dependency: without a class everything below
+// is a no-op.
+//
+static bool amigaPadEnabled = false;	// a pad class (unipad/xbox360w) was present at startup
+static int amigaPadSlot = -1;	// unipad slot used as pad 1, -1 = none
+static bool amigaPadRumbling = false;
+static bool amigaPadWasActive = false;	// ControlsManager state currently holds pad data
+static uint8 amigaPadMotorL = 0, amigaPadMotorR = 0;
+static int amigaPadMotorSlot = -1;
+
+// Which class provides the pads: unipad.class is preferred, xbox360w.class is
+// the fallback. Both publish an XInput-style state; xbox360w is converted into
+// the UniPadInfo layout (the button bits are identical).
+enum { AMIGAPAD_NONE, AMIGAPAD_UNIPAD, AMIGAPAD_XB360W };
+static int amigaPadBackend = AMIGAPAD_NONE;
+static int amigaPadLast = AMIGAPAD_NONE;
+static struct UniPadInfo amigaPadCache[UNIPADSTATE_PADS];	// last good snapshot
+
+// Fill pads[] and return the backend in use (AMIGAPAD_NONE: no class running).
+static int
+amigaReadPads(struct UniPadInfo *pads)
+{
+	struct UniPads *st;
+	struct XB360WState *xs;
+	int backend = AMIGAPAD_NONE;
+
+	Forbid();
+	st = (struct UniPads *)FindSemaphore((STRPTR)UNIPADSTATE_NAME);
+	if(st){
+		// Never sleep on the class's lock: on contention keep last frame's state.
+		if(AttemptSemaphoreShared(&st->us_Sem)){
+			Permit();
+			for(int i = 0; i < UNIPADSTATE_PADS; i++)
+				pads[i] = st->us_Pad[i];
+			ReleaseSemaphore(&st->us_Sem);
+			amigaPadLast = AMIGAPAD_UNIPAD;
+			memcpy(amigaPadCache, pads, sizeof(amigaPadCache));
+		}else{
+			Permit();
+			memcpy(pads, amigaPadCache, sizeof(amigaPadCache));
+		}
+		return AMIGAPAD_UNIPAD;
+	}
+	xs = (struct XB360WState *)FindSemaphore((STRPTR)XB360W_SEMNAME);
+	if(xs){
+		if(!AttemptSemaphoreShared(&xs->sem)){
+			Permit();
+			memcpy(pads, amigaPadCache, sizeof(amigaPadCache));
+			return AMIGAPAD_XB360W;
+		}
+		Permit();
+		if(xs->version >= XB360W_VERSION){
+			memset(pads, 0, sizeof(struct UniPadInfo) * UNIPADSTATE_PADS);
+			for(int i = 0; i < UNIPADSTATE_PADS && i < (int)xs->numpads; i++){
+				const struct XB360WPad *x = &xs->pad[i];
+				pads[i].up_Connected = x->connected ? 1 : 0;
+				pads[i].up_Port = x->port;
+				pads[i].up_Buttons = x->buttons;
+				pads[i].up_LT = x->lt;
+				pads[i].up_RT = x->rt;
+				pads[i].up_LX = x->lx;
+				pads[i].up_LY = x->ly;
+				pads[i].up_RX = x->rx;
+				pads[i].up_RY = x->ry;
+			}
+			backend = AMIGAPAD_XB360W;
+			memcpy(amigaPadCache, pads, sizeof(amigaPadCache));
+		}
+		ReleaseSemaphore(&xs->sem);
+		return backend;
+	}
+	Permit();
+	return AMIGAPAD_NONE;
+}
+
+static bool
+amigaSetMotors(int pad, uint8 heavy, uint8 light)
+{
+	bool done = false;
+
+	Forbid();
+	if(amigaPadBackend == AMIGAPAD_UNIPAD){
+		struct UniPads *st = (struct UniPads *)FindSemaphore((STRPTR)UNIPADSTATE_NAME);
+		if(st){
+			ObtainSemaphoreShared(&st->us_Sem);
+			Permit();
+			if(st->us_Version >= 3 && st->us_SetMotors)
+				done = st->us_SetMotors(pad, heavy, light, 0, 0) ? true : false;
+			ReleaseSemaphore(&st->us_Sem);
+			return done;
+		}
+	}else if(amigaPadBackend == AMIGAPAD_XB360W){
+		struct XB360WState *xs = (struct XB360WState *)FindSemaphore((STRPTR)XB360W_SEMNAME);
+		if(xs){
+			ObtainSemaphore(&xs->sem);	// motor levels are written under the exclusive lock
+			Permit();
+			if(xs->version >= XB360W_VERSION && pad >= 0 && pad < (int)xs->numpads &&
+			   (xs->pad[pad].connected || (heavy == 0 && light == 0))){
+				xs->pad[pad].rumble_l = heavy;
+				xs->pad[pad].rumble_r = light;
+				done = true;
+			}
+			ReleaseSemaphore(&xs->sem);
+			return done;
+		}
+	}
+	Permit();
+	return done;
+}
+
+static int
+amigaFirstPad(const struct UniPadInfo *pads)
+{
+	for(int i = 0; i < UNIPADSTATE_PADS; i++)
+		if(pads[i].up_Connected)
+			return i;
+	return -1;
+}
+
 void
 _InputInitialiseJoys()
 {
-	// No joystick enumeration yet (M5).
+	struct UniPadInfo pads[UNIPADSTATE_PADS];
+
+	amigaPadEnabled = false;
+	amigaPadSlot = -1;
+	if(!amigaEnvBool("REVC_PAD", 1)){
+		STARTLOG("gamepad support disabled (REVC_PAD=0)");
+		return;
+	}
+	if((amigaPadBackend = amigaReadPads(pads)) == AMIGAPAD_NONE)
+		return;
+	STARTLOG(amigaPadBackend == AMIGAPAD_UNIPAD ? "unipad.class found" : "xbox360w.class found");
+	// Bindings exist from the start so a pad plugged in later works at once.
+	amigaPadEnabled = true;
+	if(ControlsManager.ms_padButtonsInited == 0)
+		ControlsManager.InitDefaultControlConfigJoyPad(16);
 }
 
 void
@@ -1823,8 +2072,88 @@ _InputMouseNeedsExclusive()
 void
 CapturePad(RwInt32 padID)
 {
-	(void)padID;
-	// Keyboard/mouse only for the vertical slice.
+	struct UniPadInfo pads[UNIPADSTATE_PADS];
+	static const struct { uint16 bit; uint8 id; } map[] = {
+		{ UNIPADB_A, 0 }, { UNIPADB_B, 1 }, { UNIPADB_X, 2 }, { UNIPADB_Y, 3 },
+		{ UNIPADB_LB, 4 }, { UNIPADB_RB, 5 }, { UNIPADB_VIEW, 6 }, { UNIPADB_MENU, 7 },
+		{ UNIPADB_GUIDE, 8 }, { UNIPADB_LTHUMB, 9 }, { UNIPADB_RTHUMB, 10 },
+		{ UNIPADB_DPAD_UP, 11 }, { UNIPADB_DPAD_RIGHT, 12 },
+		{ UNIPADB_DPAD_DOWN, 13 }, { UNIPADB_DPAD_LEFT, 14 },
+	};
+
+	if(padID != 0 || !amigaPadEnabled)
+		return;
+
+	if((amigaPadBackend = amigaReadPads(pads)) == AMIGAPAD_NONE || (amigaPadSlot = amigaFirstPad(pads)) < 0){
+		// Class removed or pad unplugged: release everything once, then stay
+		// out of ControlsManager so keyboard/mouse input is left untouched.
+		if(amigaPadWasActive){
+			ControlsManager.m_OldState = ControlsManager.m_NewState;
+			memset(&ControlsManager.m_NewState, 0, sizeof(ControlsManager.m_NewState));
+			amigaPadWasActive = false;
+		}
+		amigaPadSlot = -1;
+		amigaPadRumbling = false;
+		amigaPadMotorL = amigaPadMotorR = 0;
+		amigaPadMotorSlot = -1;
+		return;
+	}
+	const struct UniPadInfo *p = &pads[amigaPadSlot];
+
+	amigaPadWasActive = true;
+	if(ControlsManager.m_bFirstCapture == false)
+		ControlsManager.m_OldState = ControlsManager.m_NewState;
+	memset(&ControlsManager.m_NewState, 0, sizeof(ControlsManager.m_NewState));
+	ControlsManager.m_NewState.id = 0;
+	ControlsManager.m_NewState.isGamepad = true;
+	ControlsManager.m_NewState.numButtons = 15;
+	for(unsigned i = 0; i < sizeof(map)/sizeof(map[0]); i++)
+		ControlsManager.m_NewState.mappedButtons[map[i].id] = (p->up_Buttons & map[i].bit) != 0;
+	ControlsManager.m_NewState.mappedButtons[15] = p->up_LT > 128;
+	ControlsManager.m_NewState.mappedButtons[16] = p->up_RT > 128;
+	if(ControlsManager.m_bFirstCapture){
+		ControlsManager.m_OldState = ControlsManager.m_NewState;
+		ControlsManager.m_bFirstCapture = false;
+	}
+
+	RsPadButtonStatus bs;
+	bs.padID = padID;
+	RsPadEventHandler(rsPADBUTTONUP, (void *)&bs);
+	if(CPad::m_bMapPadOneToPadTwo)
+		bs.padID = 1;
+	RsPadEventHandler(rsPADBUTTONUP, (void *)&bs);
+	RsPadEventHandler(rsPADBUTTONDOWN, (void *)&bs);
+
+	CPad *pad = CPad::GetPad(bs.padID);
+	// unipad Y is up-positive; the game wants down-positive (as GLFW).
+	float lx = p->up_LX / 32768.0f, ly = -p->up_LY / 32768.0f;
+	float rx = p->up_RX / 32768.0f, ry = -p->up_RY / 32768.0f;
+	if(Abs(lx) > 0.3f) pad->PCTempJoyState.LeftStickX  = (int32)(lx * 128.0f);
+	if(Abs(ly) > 0.3f) pad->PCTempJoyState.LeftStickY  = (int32)(ly * 128.0f);
+	if(Abs(rx) > 0.3f) pad->PCTempJoyState.RightStickX = (int32)(rx * 128.0f);
+	if(Abs(ry) > 0.3f) pad->PCTempJoyState.RightStickY = (int32)(ry * 128.0f);
+
+	// Rumble from the game's shake request (same decay as the other ports).
+	CPad *p0 = CPad::GetPad(0);
+	if(p0->ShakeDur < CTimer::GetTimeStepInMilliseconds())
+		p0->ShakeDur = 0;
+	else
+		p0->ShakeDur -= CTimer::GetTimeStepInMilliseconds();
+	if(p0->ShakeDur == 0) p0->ShakeFreq = 0;
+	// Only talk to the class when the levels change (it may issue USB traffic).
+	{
+		uint8 heavy = p0->ShakeFreq, light = p0->ShakeFreq / 2;
+		if(amigaPadMotorSlot != amigaPadSlot && (amigaPadMotorL || amigaPadMotorR) && amigaPadMotorSlot >= 0)
+			amigaSetMotors(amigaPadMotorSlot, 0, 0);	// pad moved slots: stop the old one
+		if(heavy != amigaPadMotorL || light != amigaPadMotorR || amigaPadMotorSlot != amigaPadSlot){
+			if(heavy || light || amigaPadMotorL || amigaPadMotorR)
+				amigaSetMotors(amigaPadSlot, heavy, light);
+			amigaPadMotorL = heavy;
+			amigaPadMotorR = light;
+			amigaPadMotorSlot = amigaPadSlot;
+			amigaPadRumbling = (heavy || light);
+		}
+	}
 }
 
 // ---------------------------------------------------------------------------
@@ -1931,6 +2260,7 @@ amigaReleaseInput(void)
 {
 	int i;
 
+	amigaHelpDown = false;
 	for(i = 0; i < RAWKEY_TABLE_SIZE; i++){
 		RsKeyCodes ks;
 		if(!amigaKeyDown[i])
@@ -2237,11 +2567,17 @@ psPostRWinit(void)
 #endif
 	STARTLOG("psPostRWinit: window %s", Amiga.window ? "ok" : "NULL");
 
-	if(Amiga.window != nil)
+	if(Amiga.window != nil){
 		ModifyIDCMP(Amiga.window,
 			IDCMP_RAWKEY | IDCMP_MOUSEMOVE | IDCMP_MOUSEBUTTONS |
 			IDCMP_CLOSEWINDOW | IDCMP_REFRESHWINDOW |
 			IDCMP_ACTIVEWINDOW | IDCMP_INACTIVEWINDOW);
+		// IDCMP_MOUSEMOVE is only sent to a window with WFLG_REPORTMOUSE.
+		// The menu cursor runs on these absolute positions, so make sure the
+		// renderer's window has it whoever opened it (the ogles2 backdrop
+		// and library-opened screens did not, leaving the menu mouse dead).
+		ReportMouse(TRUE, Amiga.window);
+	}
 	// The input.device handler follows Amiga.window, so point it at the
 	// (possibly new) window and start it on first use. It stays up across menu
 	// open/close and video-mode changes; only the suppression flag changes.
@@ -2266,12 +2602,27 @@ _psSetVideoMode(RwInt32 subSystem, RwInt32 videoMode)
 	// psPostRWinit repoints it after the new one exists.
 	amigaInputWindow = 0;
 
+#ifdef RW_OGLES2
+	// Keep the GL context (and the textures/buffers the game still holds)
+	// alive across the engine restart; see rwogles2SetModeSwitch().
+	rwogles2SetModeSwitch(1);
+#endif
 	RsEventHandler(rsRWTERMINATE, nil);
 
-	// The old context is gone. A windowed context must be recreated from a
-	// fresh fixed-size window, so drop the old one before RW init; a switch to
-	// fullscreen just drops it.
+	// A windowed mode needs a fresh fixed-size window. ogles2 keeps its one
+	// context and retargets it to the new window or screen during RW init,
+	// so the old window must stay open until then; other backends dropped
+	// their context with the engine and the window can go now.
+#ifdef RW_OGLES2
+	struct Window *oldAppWindow = amigaAppWindow;
+	struct Screen *oldAppScreen = amigaAppScreen;
+	amigaAppWindow = nil;
+	amigaAppScreen = nil;
+	Amiga.window = nil;
+	amigaWindowFocused = 0;
+#else
 	amigaWindowClose();
+#endif
 	amigaForcedFullscreen = false;
 	amigaWindowed = FrontEndMenuManager.m_nPrefsWindowed != 0;
 
@@ -2289,7 +2640,17 @@ _psSetVideoMode(RwInt32 subSystem, RwInt32 videoMode)
 		amigaPrepareWindowed(videoMode, &openParams);
 	amigaApplyRwOptions();
 
-	if(RsEventHandler(rsRWINITIALIZE, &openParams) == rsEVENTERROR){
+	bool initOk = RsEventHandler(rsRWINITIALIZE, &openParams) != rsEVENTERROR;
+#ifdef RW_OGLES2
+	// Releases the kept context if the restart failed, before its window goes.
+	rwogles2SetModeSwitch(0);
+	if(oldAppWindow != nil){
+		CloseWindow(oldAppWindow);
+	}
+	if(oldAppScreen != nil)
+		UnlockPubScreen(nil, oldAppScreen);
+#endif
+	if(!initOk){
 		amigaWindowClose();
 		return FALSE;
 	}
@@ -2385,6 +2746,10 @@ psInitialize(void)
 void
 psTerminate(void)
 {
+	if(amigaPadRumbling && amigaPadSlot >= 0){
+		amigaSetMotors(amigaPadSlot, 0, 0);
+		amigaPadRumbling = false;
+	}
 	amigaCloseTimer();
 
 	if(GfxBase != nil){

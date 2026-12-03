@@ -389,7 +389,7 @@ vendor/glew-2.1.0/
 vendor/glfw-3.3.2.bin.WIN32/
 vendor/glfw-3.3.2.bin.WIN64/
 
-sdk/
+sdks/
 
 codewarrior/reVC.mcp
 codewarrior/reVC_Data/
@@ -405,7 +405,6 @@ Wazp3D-docs
 m68k-amigaos-ahi/
 ogles2/
 build/amigaos/ogles2-client-build/
-build/amigaos/ogles2-shaders/
 
 # Local AI/agent tooling, plans and notes (kept out of the public tree).
 .kilo/

@@ -21,6 +21,8 @@ struct AmigaFlags {
 	int directFetch;	// REVC_DIRECT       (default off; minigl.library 30.x LE path)
 	int streamStats;	// REVC_STREAMSTATS  (default off)
 	int streamStatsFrames;	// REVC_STREAMSTATS_FRAMES  (default 150)
+	int imgCache;		// REVC_IMGCACHE (default on; RAM copy of gta3.img)
+	int imgVerify;		// REVC_IMGVERIFY (default off; compare cache hits with disk)
 	int streamStatsSlowMs;	// REVC_STREAMSTATS_SLOW_MS (default 20)
 };
 

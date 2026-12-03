@@ -35,7 +35,23 @@ unsigned long AmStreamImageSize(int img);	/* 0 for a bad index */
  * the main task passed to SC_Submit, so the two sides share one state word. If
  * the loader is not running the read completes inline before returning. */
 void AmStreamSubmit(int ch, struct StreamChannel *chan, int img,
-                    void *buf, unsigned long byteOff, unsigned long byteLen);
+                    void *buf, unsigned long byteOff, unsigned long byteLen,
+                    int useCache);
+
+/* RAM-resident IMG cache counters (see amiga_stream.c). state: 0 untested,
+ * 1 on, 2 on but full (free Fast RAM reached the reserve), -1 disabled. */
+void AmStreamCacheStats(unsigned long *pages, unsigned long *hitBytes,
+                        unsigned long *fillBytes, unsigned long *fallbacks,
+                        int *state);
+
+/* Debug (REVC_IMGVERIFY): compare each cache-served read with a direct disk
+ * read. Stats: blocks checked, mismatching blocks, byte offset (in the image)
+ * of the first differing byte of the latest mismatch. */
+void AmStreamSetVerify(int on);
+void AmStreamVerifyDetail(unsigned long out[6]);
+void AmStreamVerifyFill(unsigned long *checked, unsigned long *bad, unsigned long *lastBadOff);
+void AmStreamVerifyStats(unsigned long *checked, unsigned long *mismatches,
+                         unsigned long *lastBadOff);
 
 /* Block the main task until `chan` is no longer busy. No-op if not running. */
 void AmStreamWait(int ch, struct StreamChannel *chan);

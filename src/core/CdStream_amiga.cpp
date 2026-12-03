@@ -35,6 +35,7 @@
 #include "AmigaStreamAsync.h"
 #include "PathNormalize.h"
 #include "MemoryMgr.h"
+#include "StreamStats.h"
 
 #define CDDEBUG(f, ...)   debug("%s: " f "\n", "cdvd_stream", ## __VA_ARGS__)
 #define CDTRACE(f, ...)   debug("%s: " f "\n", "cdvd_stream trace", ## __VA_ARGS__)
@@ -375,6 +376,36 @@ CdStreamGetStats(unsigned long *reads, unsigned long *errors,
 	}
 }
 
+static void
+CdVerifyReport(void)
+{
+	static unsigned long lastBad = 0, lastFillBad = 0;
+	unsigned long checked, bad, off, fchk, fbad, foff;
+
+	if(!amiga_boot_imgverify())
+		return;
+	AmStreamVerifyFill(&fchk, &fbad, &foff);
+	if(fbad != lastFillBad){
+		char fb[160];
+		lastFillBad = fbad;
+		snprintf(fb, sizeof(fb),
+		         "imgverify: FILL BAD #%lu page at image offset %lu differs from re-read right after fill (%lu pages checked)",
+		         fbad, foff, fchk);
+		amiga_boot_log(fb);
+	}
+	AmStreamVerifyStats(&checked, &bad, &off);
+	if(bad != lastBad){
+		char vb[200];
+		unsigned long d[6];
+		lastBad = bad;
+		AmStreamVerifyDetail(d);
+		snprintf(vb, sizeof(vb),
+		         "imgverify: MISMATCH #%lu blk off %lu len %lu first %lu last %lu ndiff %lu flags %lu (1=cache!=disk1 2=buf!=cache 4=nopage 8=disk reads differ 16=disk2==cache) checked %lu",
+		         bad, d[0], d[1], d[2], d[3], d[4], d[5], checked);
+		amiga_boot_log(vb);
+	}
+}
+
 int32
 CdStreamRead(int32 channel, void *buffer, uint32 offset, uint32 size)
 {
@@ -409,9 +440,12 @@ CdStreamRead(int32 channel, void *buffer, uint32 offset, uint32 size)
 	gReqOffset[channel] = offset;
 	gReqSize[channel] = size;
 
+	AmStreamSetVerify(amiga_boot_imgverify());
 	SC_Submit(pChannel, (int)size);
+	/* 1A: serve gta3.img from the RAM cache (REVC_IMGCACHE, default on). */
 	AmStreamSubmit(channel, pChannel, img, buffer,
-	               (unsigned long)byteOff, (unsigned long)byteLen);
+	               (unsigned long)byteOff, (unsigned long)byteLen,
+	               amiga_boot_imgcache());
 
 	return STREAM_SUCCESS;
 }
@@ -423,7 +457,18 @@ CdStreamGetStatus(int32 channel)
 		return CdStreamGetStatusSync(channel);
 
 	ASSERT(channel < gNumChannels);
+	CdVerifyReport();
 	return SC_GetStatus(&gChannels[channel]);
+}
+
+bool
+CdStreamIsBusy(int32 channel)
+{
+	if(!gAsync)
+		return gpReadInfo[channel].bReading != 0;
+
+	ASSERT(channel < gNumChannels);
+	return SC_IsBusy(&gChannels[channel]) != 0;
 }
 
 int32
@@ -450,6 +495,8 @@ CdStreamSync(int32 channel)
 		AmStreamWait(channel, pChannel);
 		gStatBlockMs += amiga_boot_ms() - t0;
 	}
+
+	CdVerifyReport();
 
 	/* D5: report the one-shot status without consuming it. */
 	return SC_PeekStatus(pChannel);

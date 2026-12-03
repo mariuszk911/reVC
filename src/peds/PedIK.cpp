@@ -60,10 +60,30 @@ CPedIK::GetComponentPosition(RwV3d &pos, uint32 node)
 	pos = GetComponentMatrix(m_ped, node)->pos;
 }
 
+// False for NaN and +/-infinity (x - x is NaN for both). The build does not
+// use -ffast-math, so the compiler keeps the test.
+static inline bool
+IKFinite(float x)
+{
+	return x - x == 0.0f;
+}
+
 LimbMoveStatus
 CPedIK::MoveLimb(LimbOrientation &limb, float targetYaw, float targetPitch, LimbMovementInfo &moveInfo)
 {
 	LimbMoveStatus result = ONE_ANGLE_COULDNT_BE_SET_EXACTLY;
+
+	// A NaN look-at angle (it passes Clamp and LimitRadianAngle unchanged)
+	// used to land in the limb's orientation and stay there: every later
+	// frame steps from it, so the bone's rotation stayed NaN and that ped was
+	// drawn headless for good (both renderers; seen after a save/area change
+	// on the Amiga). Recover the limb, and do not step towards a bad target.
+	if(!IKFinite(limb.yaw) || !IKFinite(limb.pitch)){
+		limb.yaw = 0.0f;
+		limb.pitch = 0.0f;
+	}
+	if(!IKFinite(targetYaw) || !IKFinite(targetPitch))
+		return ANGLES_SET_TO_MAX;
 
 	// yaw
 
@@ -114,6 +134,8 @@ CPedIK::RestoreGunPosn(void)
 bool
 CPedIK::LookInDirection(float targetYaw, float targetPitch)
 {
+	if(!IKFinite(targetYaw) || !IKFinite(targetPitch))
+		return false;
 	bool success = true;
 	float yaw, pitch;
 	if (!(m_ped->m_pFrames[PED_HEAD]->flag & AnimBlendFrameData::IGNORE_ROTATION)) {

@@ -43,6 +43,8 @@ rfReadWord(const char *p, char *dst, int cap)
 {
 	int n = 0;
 
+	if (!p)
+		return 0;
 	p = rfSkipSpace(p);
 	if (*p == '\0')
 		return 0;
@@ -68,6 +70,8 @@ rfParseFloat(const char *p, float *out)
 	int fdig = 0, exp = 0, eneg = 0, anydigit = 0;
 	int i;
 
+	if (!p)
+		return p;	/* a previous field ran out of tokens */
 	p = rfSkipSpace(p);
 	q = p;
 	if (*q == '+' || *q == '-') {
@@ -151,6 +155,8 @@ rfParseInt(const char *p, int *out)
 	int neg = 0, anydigit = 0, overflow = 0;
 	long v = 0;
 
+	if (!p)
+		return p;	/* a previous field ran out of tokens */
 	p = rfSkipSpace(p);
 	q = p;
 	if (*q == '+' || *q == '-') {
@@ -185,6 +191,8 @@ rfParseHex(const char *p, int *out)
 	unsigned int v = 0;
 	int anydigit = 0;
 
+	if (!p)
+		return p;	/* a previous field ran out of tokens */
 	p = rfSkipSpace(p);
 	if (p[0] == '0' && (p[1] == 'x' || p[1] == 'X'))
 		p += 2;

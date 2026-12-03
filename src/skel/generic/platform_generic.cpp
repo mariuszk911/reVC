@@ -31,6 +31,12 @@ bool CanRenderTransparentWater(void)
 	return true;
 }
 
+void RendererSnapshot(char *buf, int size)
+{
+	if(size > 0)
+		buf[0] = '\0';
+}
+
 void MiniStats(RwMiniStats &out)
 {
 	memset(&out, 0, sizeof(out));

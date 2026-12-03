@@ -647,8 +647,19 @@ CStreaming::ConvertBufferToObject(int8 *buf, int32 streamId)
 		}
 	}else if(streamId >= STREAM_OFFSET_TXD && streamId < STREAM_OFFSET_COL){
 		// Txd
+#if defined(AMIGAOS)
+		// The request list is rebuilt every frame and a read takes several frames,
+		// so a TXD often arrives after its models dropped out of the list (the
+		// list is cut short while loading priority is set). Dropping it then
+		// wastes the read and starts the whole chain again, so keep it unless
+		// memory is actually tight; unreferenced TXDs are evicted as usual.
+		if((ms_aInfoForModel[streamId].m_flags & STREAMFLAGS_KEEP_IN_MEMORY) == 0 &&
+		   ms_memoryUsed > ms_memoryAvailable / 2 &&
+		   !IsTxdUsedByRequestedModels(streamId - STREAM_OFFSET_TXD)){
+#else
 		if((ms_aInfoForModel[streamId].m_flags & STREAMFLAGS_KEEP_IN_MEMORY) == 0 &&
 		   !IsTxdUsedByRequestedModels(streamId - STREAM_OFFSET_TXD)){
+#endif
 			RemoveModel(streamId);
 			RwStreamClose(stream, &mem);
 			return false;
@@ -684,8 +695,14 @@ CStreaming::ConvertBufferToObject(int8 *buf, int32 streamId)
 		}
 	}else if(streamId >= STREAM_OFFSET_ANIM){
 		assert(streamId < NUMSTREAMINFO);
+#if defined(AMIGAOS)
+		if((ms_aInfoForModel[streamId].m_flags & STREAMFLAGS_KEEP_IN_MEMORY) == 0 &&
+		   ms_memoryUsed > ms_memoryAvailable / 2 &&
+		   !AreAnimsUsedByRequestedModels(streamId - STREAM_OFFSET_ANIM)){
+#else
 		if((ms_aInfoForModel[streamId].m_flags & STREAMFLAGS_KEEP_IN_MEMORY) == 0 &&
 		   !AreAnimsUsedByRequestedModels(streamId - STREAM_OFFSET_ANIM)){
+#endif
 			RemoveModel(streamId);
 			RwStreamClose(stream, &mem);
 			return false;
@@ -2090,10 +2107,16 @@ CStreaming::GetNextFileOnCd(int32 lastPosn, bool priority)
 	streamIdNext = -1;
 	posnFirst = UINT32_MAX;
 	posnNext = UINT32_MAX;
+#if defined(AMIGAOS)
+	int ssVisited = 0, ssDepSkips = 0;
+#endif
 
 	for(si = ms_startRequestedList.m_next; si != &ms_endRequestedList; si = next){
 		next = si->m_next;
 		streamId = si - ms_aInfoForModel;
+#if defined(AMIGAOS)
+		ssVisited++;
+#endif
 
 		// only priority requests if there are any
 		if(priority && ms_numPriorityRequests != 0 && !si->IsPriority())
@@ -2103,11 +2126,17 @@ CStreaming::GetNextFileOnCd(int32 lastPosn, bool priority)
 		if(streamId < STREAM_OFFSET_TXD){
 			int txdId = CModelInfo::GetModelInfo(streamId)->GetTxdSlot();
 			if(TxdNotLoaded(txdId)){
+#if defined(AMIGAOS)
+				ssDepSkips++;
+#endif
 				ReRequestTxd(txdId);
 				continue;
 			}
 			int animId = CModelInfo::GetModelInfo(streamId)->GetAnimFileIndex();
 			if(AnimNotLoaded(animId)){
+#if defined(AMIGAOS)
+				ssDepSkips++;
+#endif
 				ReRequestAnim(animId);
 				continue;
 			}
@@ -2133,6 +2162,9 @@ CStreaming::GetNextFileOnCd(int32 lastPosn, bool priority)
 		}
 	}
 
+#if defined(AMIGAOS)
+	ssPickWalk(ssVisited, ssDepSkips);
+#endif
 	// wrap around
 	if(streamIdNext == -1)
 		streamIdNext = streamIdFirst;
@@ -2145,6 +2177,16 @@ CStreaming::GetNextFileOnCd(int32 lastPosn, bool priority)
 
 	return streamIdNext;
 }
+
+#if defined(AMIGAOS)
+// Order in which the two channels were given their current read. Batches have
+// to be converted in issue order: a model that was read right after its TXD
+// (the TXD may be on the other channel, still READING) is rejected with "TXD
+// not loaded" when it is converted first, thrown away and requested again,
+// which costs a full elevator sweep.
+static uint32 gChIssueSeq[2];
+static uint32 gIssueCounter;
+#endif
 
 /*
  * Streaming buffer size is half of the largest file.
@@ -2201,26 +2243,50 @@ CStreaming::RequestModelStream(int32 ch)
 	haveBigFile = 0;
 	havePed = 0;
 	totalSize = 0;
+#if defined(AMIGAOS)
+	int ssWhy = SS_END_SLOTS;
+#endif
 	for(i = 0; i < STREAMING_CHANNEL_SLOTS; i++){
 		// no more files we can read
-		if(streamId == -1 || ms_aInfoForModel[streamId].m_loadState != STREAMSTATE_INQUEUE)
+		if(streamId == -1 || ms_aInfoForModel[streamId].m_loadState != STREAMSTATE_INQUEUE){
+#if defined(AMIGAOS)
+			ssWhy = SS_END_NOMORE;
+#endif
 			break;
+		}
 
 		// also stop at non-priority files
 		ms_aInfoForModel[streamId].GetCdPosnAndSize(unused, size);
-		if(ms_numPriorityRequests != 0 && !ms_aInfoForModel[streamId].IsPriority())
+		if(ms_numPriorityRequests != 0 && !ms_aInfoForModel[streamId].IsPriority()){
+#if defined(AMIGAOS)
+			ssWhy = SS_END_PRIO;
+#endif
 			break;
+		}
 
 		// Can't load certain combinations of files together
 		if(streamId < STREAM_OFFSET_TXD){
 			if (havePed && CModelInfo::GetModelInfo(streamId)->GetModelType() == MITYPE_PED ||
-			    haveBigFile && CModelInfo::GetModelInfo(streamId)->GetModelType() == MITYPE_VEHICLE ||
-			    TxdNotLoaded(CModelInfo::GetModelInfo(streamId)->GetTxdSlot()) ||
-			    AnimNotLoaded(CModelInfo::GetModelInfo(streamId)->GetAnimFileIndex()))
+			    haveBigFile && CModelInfo::GetModelInfo(streamId)->GetModelType() == MITYPE_VEHICLE){
+#if defined(AMIGAOS)
+				ssWhy = SS_END_COMBO;
+#endif
 				break;
+			}
+			if (TxdNotLoaded(CModelInfo::GetModelInfo(streamId)->GetTxdSlot()) ||
+			    AnimNotLoaded(CModelInfo::GetModelInfo(streamId)->GetAnimFileIndex())){
+#if defined(AMIGAOS)
+				ssWhy = SS_END_DEP;
+#endif
+				break;
+			}
 		}else{
-			if(haveBigFile && size > 200)
+			if(haveBigFile && size > 200){
+#if defined(AMIGAOS)
+				ssWhy = SS_END_COMBO;
+#endif
 				break;
+			}
 		}
 
 		// Now add the file
@@ -2231,6 +2297,9 @@ CStreaming::RequestModelStream(int32 ch)
 		// To big for buffer, remove again
 		if(totalSize > ms_streamingBufferSize && i > 0){
 			totalSize -= size;
+#if defined(AMIGAOS)
+			ssWhy = SS_END_BUFFER;
+#endif
 			break;
 		}
 		if(streamId < STREAM_OFFSET_TXD){
@@ -2257,7 +2326,7 @@ CStreaming::RequestModelStream(int32 ch)
 		ms_channel[ch].streamIds[i] = -1;
 #if defined(AMIGAOS)
 	if(ssBatchFiles > 0)
-		ssBatchIssued(ssBatchFiles, (unsigned int)totalSize * CDSTREAM_SECTOR_SIZE);
+		ssBatchIssued(ch, ssBatchFiles, (unsigned int)totalSize * CDSTREAM_SECTOR_SIZE, ssWhy);
 #endif
 	// Now read the data
 	assert(!(ms_bLoadingBigModel && ch == 1));	// this would clobber the buffer
@@ -2268,6 +2337,9 @@ CStreaming::RequestModelStream(int32 ch)
 	ms_channel[ch].size = totalSize;
 	ms_channel[ch].position = imgOffset+posn;
 	ms_channel[ch].numTries = 0;
+#if defined(AMIGAOS)
+	gChIssueSeq[ch] = ++gIssueCounter;
+#endif
 }
 
 // Load data previously read from disc
@@ -2294,6 +2366,9 @@ CStreaming::ProcessLoadingChannel(int32 ch)
 			ms_channel[ch].streamIds[0]);
 		ms_channel[ch].streamIds[0] = -1;
 	}else{
+#if defined(AMIGAOS)
+		ssBatchReady(ch);
+#endif
 		ms_channel[ch].state = CHANNELSTATE_IDLE;
 		for(i = 0; i < STREAMING_CHANNEL_SLOTS; i++){
 			id = ms_channel[ch].streamIds[i];
@@ -2326,6 +2401,9 @@ CStreaming::ProcessLoadingChannel(int32 ch)
 					ms_channel[ch].streamIds[i] = -1;
 			}
 		}
+#if defined(AMIGAOS)
+		ssBatchConverted(ch);
+#endif
 	}
 
 	if(ms_bLoadingBigModel && ms_channel[ch].state != CHANNELSTATE_STARTED){
@@ -2390,13 +2468,24 @@ CStreaming::LoadRequestedModels(void)
 	// - Never call ProcessLoadingChannel on the other channel while either channel
 	//   is in CHANNELSTATE_STARTED (ClumpRead/TexRead use singleton global state).
 	// - Stop immediately if ms_channelError != -1 so a second error cannot overwrite it.
-	const unsigned int kFrameBudgetUs = 4000;
+	// - Batches are converted in the order they were issued (see gChIssueSeq): a
+	//   newer batch is not converted while an older one is still being read.
+	//
+	// A read is only seen as finished by polling, and the loader cannot finish it
+	// while this task keeps the CPU. With a backlog this loop therefore waits a
+	// short, bounded time for the oldest read instead of giving up the frame, so
+	// several batches can be read and converted in one frame. A deeper backlog may
+	// spend a larger share of the frame.
+	const unsigned int kFrameBudgetUs =
+		(CRenderer::m_loadingPriority && ms_numModelsRequested > 8) ? 8000 : 4000;
+	const unsigned int kMaxWaitUs = 2000;
 	const unsigned int tStart = amiga_boot_us();
 
-	for(int pass = 0; pass < 4; pass++){
+	for(int pass = 0; pass < 16; pass++){
 		bool madeProgress = false;
-		int startCh = ms_bLoadingBigModel ? 0 : currentChannel;
 		int numCh = ms_bLoadingBigModel ? 1 : 2;
+		// oldest read first
+		int startCh = ms_bLoadingBigModel ? 0 : (gChIssueSeq[0] <= gChIssueSeq[1] ? 0 : 1);
 
 		for(int n = 0; n < numCh; n++){
 			if(ms_channelError != -1)
@@ -2405,11 +2494,19 @@ CStreaming::LoadRequestedModels(void)
 			int ch = (startCh + n) & 1;
 			if(ch == 1 && ms_bLoadingBigModel)
 				continue;
+			// A pass can convert two batches; do not start the second one after
+			// the budget is spent.
+			if(n > 0 && (unsigned int)(amiga_boot_us() - tStart) >= kFrameBudgetUs)
+				break;
 
 			int otherCh = 1 - ch;
 			bool otherStarted = (ms_channel[otherCh].state == CHANNELSTATE_STARTED);
+			// The second stage of a large file (STARTED) has no ordering dependency.
+			bool olderPending = (ms_channel[ch].state == CHANNELSTATE_READING &&
+			                     ms_channel[otherCh].state == CHANNELSTATE_READING &&
+			                     gChIssueSeq[otherCh] < gChIssueSeq[ch]);
 
-			if(!otherStarted &&
+			if(!otherStarted && !olderPending &&
 			   (ms_channel[ch].state == CHANNELSTATE_READING ||
 			    ms_channel[ch].state == CHANNELSTATE_STARTED)){
 				if(ProcessLoadingChannel(ch))
@@ -2427,10 +2524,42 @@ CStreaming::LoadRequestedModels(void)
 			}
 		}
 
-		if(!madeProgress || ms_channelError != -1)
+		if(ms_channelError != -1)
 			break;
-		if((unsigned int)(amiga_boot_us() - tStart) >= kFrameBudgetUs)
+
+		unsigned int elapsed = (unsigned int)(amiga_boot_us() - tStart);
+		if(elapsed >= kFrameBudgetUs)
 			break;
+
+		if(!madeProgress){
+			// Nothing finished and nothing could be issued. If more requests are
+			// waiting and the oldest read is still in flight, wait for it.
+			int oc = -1;
+			if(ms_endRequestedList.m_prev != &ms_startRequestedList){
+				if(ms_channel[0].state == CHANNELSTATE_READING &&
+				   (ms_channel[1].state != CHANNELSTATE_READING || gChIssueSeq[0] <= gChIssueSeq[1]))
+					oc = 0;
+				else if(ms_channel[1].state == CHANNELSTATE_READING)
+					oc = 1;
+			}
+			if(oc < 0)
+				break;
+
+			unsigned int limit = kFrameBudgetUs - elapsed;
+			if(limit > kMaxWaitUs)
+				limit = kMaxWaitUs;
+			// Poll without consuming the status: an error is reported once, and it
+			// must reach ProcessLoadingChannel. The iteration cap covers a clock
+			// that does not advance.
+			unsigned int w0 = amiga_boot_us();
+			unsigned int spins = 0;
+			while(CdStreamIsBusy(oc)){
+				if((unsigned int)(amiga_boot_us() - w0) >= limit || ++spins > 200000)
+					break;
+			}
+			if(CdStreamIsBusy(oc))
+				break;	// still reading
+		}
 	}
 
 	if(ms_bLoadingBigModel || ms_channel[0].state == CHANNELSTATE_STARTED)
@@ -2742,6 +2871,23 @@ CStreaming::UpdateMemoryUsed(void)
 #endif
 }
 
+#if defined(AMIGAOS)
+// Phase 0 stats: request an entity's model and classify a *new* request as in
+// front of / behind the camera.
+static void
+ssRequestEntityModel(CEntity *e, int32 flags)
+{
+	int32 id = e->GetModelIndex();
+	bool isNew = CStreaming::ms_aInfoForModel[id].m_loadState == STREAMSTATE_NOTLOADED;
+	CStreaming::RequestModel(id, flags);
+	if(isNew && ssEnabled()){
+		CVector d = e->GetPosition() - TheCamera.GetPosition();
+		CVector f = TheCamera.GetForward();
+		ssRequestFront(id, d.x*f.x + d.y*f.y + d.z*f.z > 0.0f);
+	}
+}
+#endif
+
 #define STREAM_DIST 80.0f
 
 void
@@ -2818,7 +2964,11 @@ CStreaming::ProcessEntitiesInSectorList(CPtrList &list, float x, float y, float 
 				if(xmin < pos.x && pos.x < xmax &&
 				   ymin < pos.y && pos.y < ymax &&
 				   (CVector2D(x, y) - pos).MagnitudeSqr() < lodDistSq)
+#if defined(AMIGAOS)
+					ssRequestEntityModel(e, flags);
+#else
 					RequestModel(e->GetModelIndex(), flags);
+#endif
 			}
 		}
 	}
@@ -2840,7 +2990,11 @@ CStreaming::ProcessEntitiesInSectorList(CPtrList &list, int32 flags)
 		if(!e->bStreamingDontDelete && IsAreaVisible(e->m_area) && !e->bDontStream && e->bIsVisible){
 			CTimeModelInfo *mi = (CTimeModelInfo*)CModelInfo::GetModelInfo(e->GetModelIndex());
 			if (mi->GetModelType() != MITYPE_TIME || CClock::GetIsTimeInRange(mi->GetTimeOn(), mi->GetTimeOff()))
+#if defined(AMIGAOS)
+				ssRequestEntityModel(e, flags);
+#else
 				RequestModel(e->GetModelIndex(), flags);
+#endif
 		}
 	}
 }

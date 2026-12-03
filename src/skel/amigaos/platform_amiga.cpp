@@ -85,6 +85,31 @@ bool CanRenderTransparentWater(void)
 	return true;	// minigl.library 29.x / ogles2.library handles the pass
 }
 
+void RendererSnapshot(char *buf, int size)
+{
+	if(size <= 0)
+		return;
+#ifdef RW_OGLES2
+	RwOgles2TexStats t;
+	RwOgles2Stats s;
+	const RwOgles2Options *o = rwogles2GetOptions();
+
+	RwOgles2GeoStats g;
+
+	rwogles2GetTexStats(&t);
+	rwogles2GetFrameStats(&s);
+	rwogles2GetGeoStats(&g);
+	snprintf(buf, size, "tex live=%u created=%u destroyed=%u uploads=%u uploadMB=%u "
+	         "glErrors=%u lastErr=0x%x maxTex=%u hwDxt1=%d | geo instanced=%u reinstanced=%u "
+	         "layoutChanged=%u badIdx=%u",
+	         t.live, t.created, t.destroyed, t.uploads, t.uploadBytes >> 20,
+	         t.glErrors, t.lastGlError, s.maxTextureSize, o ? o->hwDxt1 : -1,
+	         g.instanced, g.reinstanced, g.layoutChanged, g.badIdx);
+#else
+	buf[0] = '\0';
+#endif
+}
+
 void MiniStats(RwMiniStats &out)
 {
 #ifdef RW_OGLES2

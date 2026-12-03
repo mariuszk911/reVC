@@ -30,6 +30,9 @@ enum
 void CdStreamInit(int numChannels);
 int CdStreamRead(int channel, void *buffer, unsigned int offset, unsigned int size);
 int CdStreamGetStatus(int channel);
+// True while a read is queued or in flight. Unlike CdStreamGetStatus it never
+// consumes a pending error, so it is safe to poll while waiting.
+bool CdStreamIsBusy(int channel);
 int CdStreamGetLastPosn(void);
 int CdStreamSync(int channel);
 

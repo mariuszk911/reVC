@@ -2,6 +2,7 @@
 #include "main.h"
 #include "FileMgr.h"
 #include "FileLoader.h"
+#include "Endian.h"
 #include "TxdStore.h"
 #include "Timer.h"
 #include "Weather.h"
@@ -137,6 +138,12 @@ CWaterLevel::Initialise(Const char *pWaterDat)
 		CFileMgr::Read(hFile, (char *)aWaterBlockList, sizeof(aWaterBlockList));
 		CFileMgr::Read(hFile, (char *)aWaterFineBlockList, sizeof(aWaterFineBlockList));
 		CFileMgr::CloseFile(hFile);
+		// waterpro.dat is little-endian: the count and the float tables must be
+		// byte-swapped on big-endian hosts (68k read 6.0f as ~0 and the count as 16M).
+		// The block lists are int8 and need no swap.
+		ms_nNoOfWaterLevels = (int32)RW_SWAP32(ms_nNoOfWaterLevels);
+		RW_SWAP32_ARR(ms_aWaterZs, sizeof(ms_aWaterZs)/4);
+		RW_SWAP32_ARR(ms_aWaterRects, sizeof(ms_aWaterRects)/4);
 	}
 #ifndef MASTER
 	else

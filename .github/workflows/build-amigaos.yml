@@ -73,6 +73,11 @@ jobs:
           sh build/amigaos/build-ogles2-import.sh
           test -f build/amigaos/ogles2-client-build/libogles2.a
 
+      - name: Check precompiled ogles2 shaders
+        # The release ships shaders/ so reVC-ogles2 runs without LIBS:v3dglslc
+        # (without both, every program link fails: white screen).
+        run: python3 build/amigaos/ogles2_shaders.py check
+
       - name: Build
         run: ./build.sh --clean --no-stage --render all
 
@@ -94,6 +99,9 @@ jobs:
             cp -a "build/amigaos/reVC-$r" "build/amigaos/reVC-$r.db" dist/pkg/
             cp -a build/amigaos/reVC.info "dist/pkg/reVC-$r.info"
           done
+          # PROGDIR:shaders/ for reVC-ogles2 (compiled programs + records).
+          mkdir -p dist/pkg/shaders
+          cp -a build/amigaos/ogles2-shaders/*.v3dp build/amigaos/ogles2-shaders/*.v3ds dist/pkg/shaders/
           (cd dist/pkg && zip -qr "$GITHUB_WORKSPACE/dist/${artifact}.zip" .)
           docker run --rm --user "$(id -u):$(id -g)" \
             -v "$GITHUB_WORKSPACE/dist":/w -w /w/pkg "$IMAGE" \
