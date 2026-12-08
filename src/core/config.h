@@ -576,6 +576,16 @@ static_assert(false, "SUPPORT_XBOX_SCRIPT and SUPPORT_MOBILE_SCRIPT are mutually
 	// entities, halves rubbish sheets, time-slices ped-pool cleanup, and skips
 	// inactive roadblock/zone/accident/projectile scans.
 	#define SQUEEZE_PERFORMANCE
+
+	// VSync off by default: on OGLES2 the vblank wait on top of the 30 fps
+	// timer limiter snaps frames to whole refresh intervals (25 fps at 50 Hz),
+	// and the PiStorm3D MiniGL cannot vsync at all.
+	#define PREFS_VSYNC_DEFAULT false
+#endif
+
+// Default for the VSync option (new settings and "restore defaults").
+#ifndef PREFS_VSYNC_DEFAULT
+#define PREFS_VSYNC_DEFAULT true
 #endif
 
 #endif // __GTA_CONFIG_H__

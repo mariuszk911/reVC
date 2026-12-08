@@ -36,6 +36,8 @@
 #include "Timer.h"
 #include "EnvFlags.h"
 #include "crossplatform.h"
+#include "AmigaMovieAudio.h"
+#include "amiga_boot.h"
 
 #include <stdlib.h>
 #include <string.h>
@@ -263,6 +265,7 @@ struct tAhiWav {
 struct tAhiStream {
 	uint8  state;
 	bool8  wav;                       // source is RIFF/WAVE instead of MPEG
+	const AmigaMovieAudioSource *movie;  // movie audio track instead of a file
 	struct tAhiWav wavInfo;
 	bool8  loop;
 	uint8  vol;                       // 0..127 raw (SetStreamedVolumeAndPan)
@@ -395,6 +398,10 @@ static volatile uint32 ahiMixBlocks;     // AhiServiceSfxBus() calls (diagnostic
 static volatile uint32 ahiMixFlushes;    // SFX ring -> silence transitions
 static volatile uint32 ahiMixResyncs;    // write cursor overtaken by AHI's read cursor
 static uint32 ahiLastVoiceDump;   // last "still active" diagnostic dump (ms)
+// Movie sound whose last frames are still in the stream ring: the ring is not
+// flushed (that would cut the tail) until AHI has read up to ahiMovieTailAt.
+static bool8 ahiMovieTail = FALSE;
+static uint32 ahiMovieTailAt;
 static uint32 ahiLastServiceMs;   // time of the previous Service() call
 static uint32 ahiMixLastDump;     // last mix-counter diagnostic dump (ms)
 
@@ -941,6 +948,7 @@ cSampleManager::Initialise(void)
 			ahiStreams[i].fp = NULL;
 			ahiStreams[i].fifo = NULL;
 			ahiStreams[i].wav = FALSE;
+			ahiStreams[i].movie = NULL;
 			ahiStreams[i].wavInfo.raw = NULL;
 			ahiStreams[i].wavInfo.pcm = NULL;
 			ahiStreams[i].loop = FALSE;
@@ -1956,6 +1964,23 @@ MpegaBsFunc(register struct Hook *hook __asm("a0"),
 {
 	tAhiStream *s = (tAhiStream *)hook->h_Data;
 
+	// Movie audio track: the bytes come from the caller, not from a file.
+	if (s->movie != NULL) {
+		const AmigaMovieAudioSource *m = s->movie;
+		switch (acc->func) {
+		case MPEGA_BSFUNC_OPEN:
+			acc->data.open.stream_size = m->size;
+			return (ULONG)m;
+		case MPEGA_BSFUNC_READ:
+			return m->read(m->user, acc->data.read.buffer,
+			               (unsigned)acc->data.read.num_bytes);
+		case MPEGA_BSFUNC_SEEK:
+			return (ULONG)m->seek(m->user,
+			                      (unsigned)acc->data.seek.abs_byte_seek_pos);
+		}
+		return 0;
+	}
+
 	switch (acc->func) {
 	case MPEGA_BSFUNC_OPEN: {
 		FILE *fp = fcaseopen(acc->data.open.stream_name, "rb");
@@ -2367,6 +2392,7 @@ StreamClose(tAhiStream *s)
 		s->wavInfo.pcm = NULL;
 	}
 	s->wav = FALSE;
+	s->movie = NULL;                  // after MPEGA_close: its hook reads it
 	if (s->fp != NULL) {              // safety net if CLOSE was not called
 		fclose(s->fp);
 		s->fp = NULL;
@@ -2378,6 +2404,26 @@ StreamClose(tAhiStream *s)
 	s->state = ST_STOPPED;
 	s->fifoHead = s->fifoCount = 0;
 	s->mixFrac = 0;
+}
+
+// Fill the mpega control block shared by file and movie streams.
+static void
+StreamInitCtrl(tAhiStream *s)
+{
+	memset(&s->ctrl, 0, sizeof(s->ctrl));
+	s->ctrl.bs_access = &s->bsHook;
+	s->ctrl.check_mpeg = 1;
+	s->ctrl.stream_buffer_size = STREAM_BITBUF;
+	s->ctrl.layer_1_2.mono.freq_div = (WORD)ahiMusicDiv;
+	s->ctrl.layer_1_2.stereo.freq_div = (WORD)ahiMusicDiv;
+	s->ctrl.layer_3.mono.freq_div = (WORD)ahiMusicDiv;
+	s->ctrl.layer_3.stereo.freq_div = (WORD)ahiMusicDiv;
+	s->ctrl.layer_1_2.mono.quality = (WORD)ahiMusicQuality;
+	s->ctrl.layer_1_2.stereo.quality = (WORD)ahiMusicQuality;
+	s->ctrl.layer_3.mono.quality = (WORD)ahiMusicQuality;
+	s->ctrl.layer_3.stereo.quality = (WORD)ahiMusicQuality;
+	s->bsHook.h_Entry = (ULONG (*)())MpegaBsFunc;
+	s->bsHook.h_Data = s;
 }
 
 // Open `track` and position at `posMs`. Leaves the stream in ST_PRELOADED.
@@ -2446,20 +2492,7 @@ StreamOpenAt(tAhiStream *s, tTrack track, uint32 posMs)
 		return TRUE;
 	}
 
-	memset(&s->ctrl, 0, sizeof(s->ctrl));
-	s->ctrl.bs_access = &s->bsHook;
-	s->ctrl.check_mpeg = 1;
-	s->ctrl.stream_buffer_size = STREAM_BITBUF;
-	s->ctrl.layer_1_2.mono.freq_div = (WORD)ahiMusicDiv;
-	s->ctrl.layer_1_2.stereo.freq_div = (WORD)ahiMusicDiv;
-	s->ctrl.layer_3.mono.freq_div = (WORD)ahiMusicDiv;
-	s->ctrl.layer_3.stereo.freq_div = (WORD)ahiMusicDiv;
-	s->ctrl.layer_1_2.mono.quality = (WORD)ahiMusicQuality;
-	s->ctrl.layer_1_2.stereo.quality = (WORD)ahiMusicQuality;
-	s->ctrl.layer_3.mono.quality = (WORD)ahiMusicQuality;
-	s->ctrl.layer_3.stereo.quality = (WORD)ahiMusicQuality;
-	s->bsHook.h_Entry = (ULONG (*)())MpegaBsFunc;
-	s->bsHook.h_Data = s;
+	StreamInitCtrl(s);
 
 	s->mpds = MPEGA_open((char *)name, &s->ctrl);
 	if (s->mpds == NULL) {
@@ -2996,7 +3029,11 @@ AhiStreamGains(uint8 musicVol, uint8 musicFade, uint8 fxVol, uint8 fxFade)
 
 		if (s->state != ST_PLAYING && s->state != ST_DRAINING)
 			continue;
-		if (s->effect) {
+		if (s->movie != NULL) {
+			// Boot movies: the music volume, never the (still dark) fade.
+			vol = (128u * s->vol * musicVol) >> 14;
+			vol = (vol * ahiMusicGain) >> 7;
+		} else if (s->effect) {
 			if (AhiStreamBypassesFade(i))
 				vol = (128u * s->vol * fxVol) >> 14;
 			else
@@ -3202,14 +3239,31 @@ AhiServiceBus(tAhiBus *bus)
 	if (bus->ring == NULL)
 		return;
 	if (!AhiStreamBusy()) {
+		if (ahiMovieTail) {
+			if (AhiVoiceDrained((uint32)bus->readFrame & bus->ringMask,
+			                    ahiMovieTailAt, bus->ringMask)) {
+				ahiMovieTail = FALSE;
+				AhiFlushSilenceBus(bus);
+			} else {
+				AhiFillRingStream(bus);       // keep writing silence ahead
+			}
+			return;
+		}
 		if (!bus->idleSilent)
 			AhiFlushSilenceBus(bus);
 		return;
 	}
 	bus->idleSilent = FALSE;
 	AhiFillRingStream(bus);
-	if (!AhiStreamBusy())
-		AhiFlushSilenceBus(bus);
+	if (!AhiStreamBusy()) {
+		const tAhiStream *ms = &ahiStreams[0];
+		if (ms->movie != NULL && ms->state == ST_STOPPED) {
+			ahiMovieTail = TRUE;
+			ahiMovieTailAt = bus->writeFrame & bus->ringMask;
+		} else {
+			AhiFlushSilenceBus(bus);
+		}
+	}
 }
 
 // Background SFX mixer. No debug(), printf, DOS, file I/O, allocation, AHI or
@@ -3232,7 +3286,9 @@ void
 cSampleManager::Service(void)
 {
 	uint32 i;
-	uint32 nowSvc = CTimer::GetTimeInMilliseconds();
+	// CTimer stands still while the boot movies play.
+	uint32 nowSvc = ahiStreams[0].movie != NULL ? amiga_boot_ms()
+	                                            : CTimer::GetTimeInMilliseconds();
 
 	if (ahiSilent || ahiCtrl == NULL || ahiBus[AHI_BUS_SFX].ring == NULL)
 		return;
@@ -3350,5 +3406,106 @@ cSampleManager::InitialiseSampleBanks(void)
 }
 
 int8 cSampleManager::AutoDetect3DProviders() { return -1; }
+
+// ---------------------------------------------------------------------------
+// Movie audio (src/skel/amigaos/amiga_movie.cpp). Plays on stream slot 0, which
+// is idle while the boot movies run. See AmigaMovieAudio.h.
+// ---------------------------------------------------------------------------
+#define AHI_MOVIE_STREAM 0
+
+bool
+amigaMovieAudioOpen(const AmigaMovieAudioSource *src)
+{
+	tAhiStream *s = &ahiStreams[AHI_MOVIE_STREAM];
+
+	if (ahiSilent || ahiCtrl == NULL || !ahiStreamOn || MPEGABase == NULL)
+		return false;
+	StreamClose(s);
+	s->fifo = (int16 *)AllocVec(STREAM_FIFO_FRAMES * 2 * (ULONG)sizeof(int16),
+	                            MEMF_PUBLIC | MEMF_CLEAR);
+	if (s->fifo == NULL)
+		return false;
+	s->movie = src;
+	ahiMovieTail = FALSE;
+	ahiLastServiceMs = 0;             // CTimer -> boot clock for the movie
+	s->xorByte = 0;
+	s->loop = FALSE;
+	s->vol = MAX_VOLUME;
+	s->pan = AHI_PAN_CENTRE;
+	s->effect = FALSE;
+	s->consumed = 0;
+	s->startMs = 0;
+	StreamInitCtrl(s);
+
+	s->mpds = MPEGA_open((char *)"movie", &s->ctrl);
+	if (s->mpds == NULL) {
+		debug("[boot] ahi:s movie audio open FAIL\n");
+		StreamClose(s);
+		return false;
+	}
+	s->srcRate = (uint32)(s->mpds->dec_frequency ? s->mpds->dec_frequency
+	                                             : s->mpds->frequency);
+	s->srcCh = (uint32)(s->mpds->dec_channels ? s->mpds->dec_channels
+	                                          : s->mpds->channels);
+	if (s->srcCh < 1) s->srcCh = 1;
+	if (s->srcCh > 2) s->srcCh = 2;
+	if (!StreamDecodeSome(s, StreamDecodeSlice(s))) {
+		StreamClose(s);
+		return false;
+	}
+	s->state = ST_PLAYING;
+	debug("[boot] ahi:s movie audio layer=%d rate=%lu ch=%lu vol=%lu\n",
+	      (int)s->mpds->layer, (unsigned long)s->srcRate,
+	      (unsigned long)s->srcCh, (unsigned long)SampleManager.GetMusicVolume());
+	return true;
+}
+
+void
+amigaMovieAudioService(void)
+{
+	SampleManager.Service();
+}
+
+unsigned
+amigaMovieAudioPlayedMs(void)
+{
+	const tAhiStream *s = &ahiStreams[AHI_MOVIE_STREAM];
+	const tAhiBus *bus = &ahiBus[ahiNumBuses >= 2 ? AHI_BUS_STREAM : AHI_BUS_SFX];
+	uint32 queued, played, latency;
+
+	if (s->movie == NULL || s->srcRate == 0 || ahiMixFreq == 0)
+		return 0;
+	// consumed counts what went into the ring; what AHI has not read yet is
+	// still ahead of the listener.
+	queued = (bus->writeFrame - (uint32)bus->readFrame) & bus->ringMask;
+	if (queued > bus->leadFrames)
+		queued = 0;                       // AHI overtook the write cursor
+	played = (uint32)(((uint64)s->consumed * 1000u) / s->srcRate);
+	latency = (queued * 1000u) / ahiMixFreq;
+	return played > latency ? played - latency : 0;
+}
+
+bool
+amigaMovieAudioFinished(void)
+{
+	const tAhiStream *s = &ahiStreams[AHI_MOVIE_STREAM];
+	return s->movie == NULL || (s->state == ST_STOPPED && !ahiMovieTail);
+}
+
+void
+amigaMovieAudioClose(void)
+{
+	tAhiStream *s = &ahiStreams[AHI_MOVIE_STREAM];
+
+	if (s->movie == NULL)
+		return;
+	StreamClose(s);
+	ahiMovieTail = FALSE;
+	ahiLastServiceMs = 0;             // back to the CTimer clock
+	if (ahiNumBuses >= 2)
+		AhiFlushSilenceBus(&ahiBus[AHI_BUS_STREAM]);
+	else if (!ahiMixTaskOn)
+		AhiRingSilence(&ahiBus[AHI_BUS_SFX]);
+}
 
 #endif // AUDIO_AHI

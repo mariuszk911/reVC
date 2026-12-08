@@ -485,7 +485,7 @@ CMenuManager::CMenuManager()
 	m_PrefsUseWideScreen = 0;
 #endif
 	m_PrefsVsync = 0;
-	m_PrefsVsyncDisp = 1;
+	m_PrefsVsyncDisp = PREFS_VSYNC_DEFAULT;
 	m_PrefsFrameLimiter = 1;
 	m_PrefsLanguage = 0;
 	field_54 = 0;
@@ -4920,7 +4920,7 @@ CMenuManager::ProcessUserInput(uint8 goDown, uint8 goUp, uint8 optionSelected, u
 					m_PrefsBrightness = 256;
 					m_PrefsLOD = 1.2f;
 #ifdef LEGACY_MENU_OPTIONS
-					m_PrefsVsync = true;
+					m_PrefsVsync = PREFS_VSYNC_DEFAULT;
 #endif
 					CRenderer::ms_lodDistScale = m_PrefsLOD;
 					m_PrefsShowSubtitles = false;
@@ -4930,7 +4930,7 @@ CMenuManager::ProcessUserInput(uint8 goDown, uint8 goUp, uint8 optionSelected, u
 					m_PrefsUseWideScreen = false;
 #endif
 					m_PrefsShowLegends = true;
-					m_PrefsVsyncDisp = true;
+					m_PrefsVsyncDisp = PREFS_VSYNC_DEFAULT;
 					m_PrefsFrameLimiter = true;
 					m_PrefsRadarMode = 0;
 					m_PrefsShowHud = true;

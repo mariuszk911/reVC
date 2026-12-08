@@ -24,6 +24,7 @@ struct AmigaFlags {
 	int imgCache;		// REVC_IMGCACHE (default on; RAM copy of gta3.img)
 	int imgVerify;		// REVC_IMGVERIFY (default off; compare cache hits with disk)
 	int streamStatsSlowMs;	// REVC_STREAMSTATS_SLOW_MS (default 20)
+	int vsync;		// REVC_VSYNC (-1 = unset: follow the in-game VSync option)
 };
 
 const AmigaFlags &amigaFlags(void);

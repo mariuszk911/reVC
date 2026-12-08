@@ -33,7 +33,7 @@ REQUIRED_GAME_FILES = [
 REQUIRED_GAME_NOTE = (
     "A complete GTA Vice City (PC, v1.0) installation is required. The game "
     "refuses to start unless data/gta_vc.dat and models/gta3.img exist. "
-    "movies/ is not needed (NO_MOVIES). audio/ (sfx.RAW + sfx.SDT) is used by "
+    "movies/ is optional (intro movies need mpegv.library, see step 2c). audio/ (sfx.RAW + sfx.SDT) is used by "
     "the AHI SFX backend, which is on by default (opt out with REVC_AHI=0); "
     "without it the game runs with silent sound effects. models/TXD.IMG is not "
     "used on AmigaOS (USE_TXD_CDIMAGE is disabled); model textures are streamed "
@@ -157,6 +157,11 @@ def stage(render, outdir, binpath, bin_db, gamefiles,
         "    (Aminet util/libs/mpega_library.lha, use the 040 or 040FPU build).",
         "    Without it the streams stay silent; SFX are unaffected.",
         "    Set REVC_AHI_MUSIC=0 to disable streams explicitly.",
+        "",
+        "2c. OPTIONAL intro movies: install mpegv.library 2+ as",
+        "    LIBS:mpegv.library and keep the game's movies/ directory",
+        "    (Logo.mpg, GTAtitles.mpg). Sound also needs mpega.library.",
+        "    Enter, Space, Esc, left mouse or pad Start/A skips a movie.",
         "",
         "3. From the game directory on the Amiga, run:",
         "     %s" % exe_name,

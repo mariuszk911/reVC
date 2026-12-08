@@ -28,6 +28,10 @@ The port is still in progress. The upstream reVC README remains in
   in `LIBS:` (for `reVC-ogles2`).
 - An AHI device for audio. `mpega.library` is optional and enables streamed
   audio such as radio, ambience and cutscene music.
+- Optional: `mpegv.library` 2+ plays the intro movies (`movies/Logo.mpg`,
+  `movies/GTAtitles.mpg`); their sound also needs `mpega.library`. Neither
+  library is shipped with the game.
+  Without them the movies are simply skipped; the rest of the game is unaffected.
 - The game must be started from its own directory.
 
 ### To build
@@ -107,7 +111,7 @@ hard-float. Other common knobs include `CPU`, `FPU`, `OPT`, `STACK`, `GAMEFILES`
    Workbench icon (`reVC-minigl.info` / `reVC-ogles2.info`).
 2. Copy `minigl.library` (for `reVC-minigl`) and/or `ogles2.library` (for
    `reVC-ogles2`) to `LIBS:`. If you want streamed audio, also copy
-   `mpega.library` to `LIBS:`.
+   `mpega.library` to `LIBS:`; for the intro movies, `mpegv.library` too.
 3. From a Shell (or via the Workbench icon), `CD` to the game directory and run:
 
 ```amigados

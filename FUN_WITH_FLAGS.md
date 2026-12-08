@@ -20,7 +20,6 @@ The startup log records the effective values.
 
 ### `ogles2` render backend flags
 
-- **`REVC_VSYNC`** (boolean, default `0`): Controls `OGLES2_CCT_VSYNC` at context creation.
 - **`REVC_OGLES2_DEPTH`** (integer `16` or `24`, default `16`): Depth buffer bits (`OGLES2_CCT_DEPTH`, `STENCIL=0`).
 - **`REVC_OGLES2_HWDXT1`** (boolean, default `1`): Upload opaque DXT1 textures directly via `glCompressedTexImage2D` (`GL_COMPRESSED_RGB_S3TC_DXT1_EXT`).
 - **`REVC_OGLES2_BATCH`** (boolean, default `1`): Batch consecutive Im2D triangle/quad draws before issuing `glDrawArrays`.
@@ -48,6 +47,8 @@ out-of-range values are clamped or fall back to their defaults.
 | Flag | Default | Description |
 |---|---|---|
 | `REVC_SKIPINTRO` | off | Skip the frontend and automatically finish in-engine cutscenes. The game starts without loading a save. |
+| `REVC_NOMOVIES` | off | Skip the intro movies. They only play when `mpegv.library` is installed and the files are in `movies/`; `REVC_SKIPINTRO=1` skips them too. |
+| `REVC_MOVIE_HALF` | off | Decode the intro movies at half size (needs `mpegv.library` 2.6+), for slower CPUs. |
 | `REVC_NOSPLASH` | off | Skip both boot intros: the C64-style intro and the PiStorm3D logo splash. |
 | `REVC_C64INTRO` | on | Show the C64-style boot intro before the PiStorm3D logo. Set `0` to go straight to the logo splash; `REVC_NOSPLASH=1` skips both. |
 | `REVC_RANDOMSPLASH` | off | Use a random loading screen instead of the default one. This affects loading screens, not the boot intros. |
@@ -83,6 +84,7 @@ The window is fixed-size and cannot be resized. Closing it exits the game.
 | Flag | Default | Description |
 |---|---|---|
 | `REVC_MODE` | stored preference | Force a display size in both windowed and fullscreen modes, for example `REVC_MODE=640x480`. |
+| `REVC_VSYNC` | in-game VSync option (off by default) | Wait for the vertical blank on each frame. When set, it overrides the in-game **VSync** option, which otherwise applies as soon as it is toggled. On `ogles2` it sets `OGLES2_CCT_VSYNC` and follows menu changes while the game runs. On `minigl` it calls `mglEnableSync`, which only classic Warp3D MiniGL honours: the PiStorm3D `minigl.library` ignores it and, in its default single-buffered build, never waits for the vertical blank. |
 
 This port is draw-heavy: reducing draw distance and the number of cars and
 pedestrians can improve frame rate more than lowering the resolution. A lower

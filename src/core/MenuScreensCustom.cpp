@@ -127,9 +127,9 @@ void RestoreDefGraphics(int8 action) {
 	#endif
 	#ifdef GRAPHICS_MENU_OPTIONS // otherwise Frontend will handle those
 		FrontEndMenuManager.m_PrefsFrameLimiter = true;
-		FrontEndMenuManager.m_PrefsVsyncDisp = true;
+		FrontEndMenuManager.m_PrefsVsyncDisp = PREFS_VSYNC_DEFAULT;
 		#ifdef LEGACY_MENU_OPTIONS
-			FrontEndMenuManager.m_PrefsVsync = true;
+			FrontEndMenuManager.m_PrefsVsync = PREFS_VSYNC_DEFAULT;
 		#endif
 		FrontEndMenuManager.m_PrefsUseWideScreen = false;
 		FrontEndMenuManager.m_nDisplayVideoMode = FrontEndMenuManager.m_nPrefsVideoMode;

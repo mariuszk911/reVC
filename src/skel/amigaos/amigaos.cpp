@@ -45,6 +45,7 @@
 #include "MemoryCard.h"
 #include "Sprite2d.h"
 #include "AmigaSplash.h"	// boot splash (see src/skel/amigaos/amiga_splash.cpp)
+#include "AmigaMovie.h"	// intro movies (see src/skel/amigaos/amiga_movie.cpp)
 #include "AmigaC64Intro.h"	// C64 crunch intro (see src/skel/amigaos/amiga_c64_intro.cpp)
 #include "AnimViewer.h"
 #include "Streaming.h"
@@ -57,7 +58,7 @@
 #include "xbox360w/xbox360w.h"	// xbox360w.class pad state (see src/skel/amigaos/xbox360w)
 #include "unipad/unipad.h"	// unipad.class pad state (MPL-2.0, see src/skel/amigaos/unipad)
 
-#define REVC_AMIGA_VERSION "0.9.2"
+#define REVC_AMIGA_VERSION "0.9.3"
 extern "C" const char revc_ver_tag[] __attribute__((used)) =
 	"$VER: reVC " REVC_AMIGA_VERSION " (" __DATE__ ")";
 #ifdef RW_OGLES2
@@ -182,6 +183,11 @@ amigaFlags(void)
 	f.streamStatsSlowMs = amigaEnvInt("REVC_STREAMSTATS_SLOW_MS", -1, -1, 0x7fffffff);
 	if(f.streamStatsSlowMs < 0)
 		f.streamStatsSlowMs = 20;
+	{
+		int present;
+		int v = amigaEnvBoolEx("REVC_VSYNC", 0, &present);
+		f.vsync = present ? v : -1;
+	}
 	gAmigaFlagsReady = 1;
 	return f;
 }
@@ -1545,11 +1551,36 @@ psCameraBeginUpdate(RwCamera *camera)
 	return TRUE;
 }
 
+// VSync the backend should use: REVC_VSYNC when set, else the in-game option.
+// Reads the menu value (m_PrefsVsyncDisp), not m_PrefsVsync: the frontend
+// copies the menu choice into m_PrefsVsync only on Resume or a new game, so
+// leaving the menu with Esc/back would keep the old setting. Reading the menu
+// value applies a toggle at once, however the menu is closed. (m_PrefsVsync's
+// other writer, the texture-conversion speed-up, needs USE_TXD_CDIMAGE, which
+// the Amiga build does not define.)
+static int
+amigaVsyncWanted(void)
+{
+	const AmigaFlags &f = amigaFlags();
+	if(f.vsync >= 0)
+		return f.vsync;
+	return FrontEndMenuManager.m_PrefsVsyncDisp != 0;
+}
+
 void
 psCameraShowRaster(RwCamera *camera)
 {
-	// librw's MINI device maps showRaster to mglSwitchDisplay(); the flag is
-	// ignored (MiniGL swaps on its own VBL).
+	// The swap's vblank wait is context state on both backends, not a per-swap
+	// flag, so push the current choice before presenting (a no-op unless it
+	// changed). Neither backend reads the showRaster flag.
+#ifdef RW_OGLES2
+	rwogles2SetVsync(amigaVsyncWanted());
+#else
+	// Only classic MiniGL acts on this. The PiStorm3D minigl.library ignores
+	// mglEnableSync and, in its default single-buffered build, presents
+	// without waiting for the vertical blank.
+	rwminiSetVsync(amigaVsyncWanted());
+#endif
 	RwCameraShowRaster(camera, nil, rwRASTERFLIPWAITVSYNC);
 }
 
@@ -2446,6 +2477,19 @@ amiga_boot_should_quit(void)
 	return RsGlobal.quit || amigaWindowClosed;
 }
 
+// A "skip this movie" press since the previous call: Enter, Space, Escape, left
+// mouse button, or the pad's Start / A.
+extern "C" int
+amiga_boot_skip_pressed(void)
+{
+	amigaPublishMouseState();
+	CPad::UpdatePads();
+	CPad *pad = CPad::GetPad(0);
+	return pad->GetEnterJustDown() || pad->GetCharJustDown(' ') ||
+	       pad->GetEscapeJustDown() || pad->GetLeftMouseJustDown() ||
+	       pad->GetStartJustDown() || pad->GetCrossJustDown();
+}
+
 extern "C" void
 amiga_boot_yield(void)
 {
@@ -2519,7 +2563,9 @@ amigaApplyRwOptions(void)
 	const AmigaFlags &f = amigaFlags();
 #ifdef RW_OGLES2
 	RwOgles2Options o = {};
-	o.vsync     = amigaEnvBool("REVC_VSYNC", 0);
+	// Prefs are loaded by now (rsINITIALIZE), so the first context starts with
+	// the right setting; psCameraShowRaster follows later menu changes.
+	o.vsync     = amigaVsyncWanted();
 	o.depthBits = amigaEnvInt("REVC_OGLES2_DEPTH", 16, 16, 24);
 	o.windowed  = amigaWindowed;
 	o.matfx     = f.matFx;
@@ -2853,7 +2899,8 @@ main(int argc, char *argv[])
 		         "texuniq=%d lockwin=%d lockarrays=%d matfx=%d "
 		         "direct=%d clear=%d "
 		         "texmemlog=%d profile=%d/%ums "
-		         "streamstats=%d/%u/%ums",
+		         "streamstats=%d/%u/%ums "
+		         "vsync=%d limiter=%d",
 		         (int)amigaWindowed, (int)amigaVertexArray, amigaSkipIntro,
 		         amigaEnvBool("REVC_AHI", 1),
 		         f.asyncStream, f.texUniq, f.lockWin,
@@ -2861,7 +2908,9 @@ main(int argc, char *argv[])
 		         f.directFetch, f.clearColor,
 		         f.texMemLog, f.profile, f.profileMs,
 		         f.streamStats, (unsigned int)f.streamStatsFrames,
-		         (unsigned int)f.streamStatsSlowMs);
+		         (unsigned int)f.streamStatsSlowMs,
+		         amigaVsyncWanted(),
+		         (int)FrontEndMenuManager.m_PrefsFrameLimiter);
 	}
 
 	ControlsManager.MakeControllerActionsBlank();
@@ -2981,6 +3030,15 @@ main(int argc, char *argv[])
 					LoadingScreen(nil, nil, "loadsc0");
 					if(!CGame::InitialiseOnceAfterRW())
 						RsGlobal.quit = TRUE;
+					// The intro movies run here rather than in the GS_*_MPEG
+					// states: their sound needs the audio engine, which
+					// InitialiseOnceAfterRW() has just brought up.
+					else if(!amigaSkipIntro){
+						if(amigaEnvBool("REVC_NOMOVIES", 0) || gbNoMovies)
+							STARTLOG("movie: disabled by REVC_NOMOVIES");
+						else
+							AmigaPlayIntroMovies(amigaEnvBool("REVC_MOVIE_HALF", 0) != 0);
+					}
 					if(amigaSkipIntro){
 						STARTLOG("main: skip-intro -> start new game (frontend bypassed)");
 						gGameState = GS_INIT_PLAYING_GAME;

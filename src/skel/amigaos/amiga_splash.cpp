@@ -247,9 +247,10 @@ AmigaSplashShow(void)
 	amiga_boot_log("splash: showing");
 	start = amiga_boot_ms();
 
-	// The MINI backend flips on the VBL (psCameraShowRaster -> mglSwitchDisplay),
-	// so a presented frame paces the loop. If a frame cannot be presented yet
-	// (the camera is not ready to begin an update), yield instead of spinning.
+	// Presenting does not necessarily pace this loop: the PiStorm3D MiniGL
+	// flips without a VBL wait, and OGLES2 waits only with vsync on. If a frame
+	// cannot be presented yet (the camera is not ready to begin an update),
+	// yield instead of spinning.
 	for(;;){
 		amiga_boot_poll_events();
 		if(amiga_boot_should_quit())

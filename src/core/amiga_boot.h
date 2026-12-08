@@ -19,6 +19,7 @@ extern "C" unsigned int amiga_boot_ms(void);
 extern "C" unsigned int amiga_boot_us(void);
 extern "C" void amiga_boot_poll_events(void);
 extern "C" int amiga_boot_should_quit(void);
+extern "C" int amiga_boot_skip_pressed(void);
 extern "C" void amiga_boot_yield(void);
 extern "C" unsigned int amiga_boot_avail(void);
 extern "C" int amiga_boot_async_stream(void);
@@ -42,6 +43,7 @@ inline unsigned int amiga_boot_ms(void) { return 0u; }
 inline unsigned int amiga_boot_us(void) { return 0u; }
 inline void amiga_boot_poll_events(void) {}
 inline int amiga_boot_should_quit(void) { return 0; }
+inline int amiga_boot_skip_pressed(void) { return 0; }
 inline void amiga_boot_yield(void) {}
 inline unsigned int amiga_boot_avail(void) { return 0u; }
 inline int amiga_boot_async_stream(void) { return 0; }

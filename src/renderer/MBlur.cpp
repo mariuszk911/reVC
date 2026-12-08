@@ -59,6 +59,89 @@ FlipOverlayV(void)
 #ifndef LIBRW
 extern "C" D3DCAPS8 _RwD3D8DeviceCaps;
 #endif
+#ifdef AMIGAOS
+// AMIGAOS: no front buffer (no render-to-texture, no stencil), so the PC
+// refraction pass cannot run. Approximate it with a baked "lens" texture: a
+// teardrop with its own alpha (replaces the stencil mask), a nearly empty
+// middle, a dark rim, a bright lower crescent and a specular highlight.
+static RwTexture *gpDropLensTex;
+static bool gDropLensFailed;
+
+static RwTexture*
+CreateDropLensTexture(int32 size)
+{
+	RwImage *img = RwImageCreate(size, size, 32);
+	if(img == nil)
+		return nil;
+	RwImageAllocatePixels(img);
+	uint8 *pixels = RwImageGetPixels(img);
+	if(pixels == nil){
+		RwImageDestroy(img);
+		return nil;
+	}
+	int32 stride = RwImageGetStride(img);
+
+	for(int y = 0; y < size; y++){
+		float yf = ((y + 0.5f)/size - 0.5f)*2.0f;	// -1 top .. +1 bottom
+		for(int x = 0; x < size; x++){
+			float xf = ((x + 0.5f)/size - 0.5f)*2.0f;
+			uint8 *px = &pixels[y*stride + x*4];
+
+			// teardrop: narrower towards the top
+			float w = 0.62f + 0.22f*(yf*0.5f + 0.5f);
+			float d = Sqrt((xf/w)*(xf/w) + yf*yf);
+			if(d >= 1.0f){
+				px[0] = px[1] = px[2] = px[3] = 0;
+				continue;
+			}
+
+			// Clear glass: almost nothing in the middle (any pale fill reads
+			// as milk), the shape is carried by the edges and glints.
+			float r = 150.0f, g = 165.0f, b = 185.0f;
+			float a = 0.03f;
+
+			// dark refracting rim, heavier on the upper half
+			float rim = Clamp((d - 0.62f)/0.38f, 0.0f, 1.0f);
+			rim *= rim;
+			float ra = rim*(0.55f - 0.25f*yf);
+			float k = ra/(a + ra);
+			r += (10.0f - r)*k; g += (14.0f - g)*k; b += (20.0f - b)*k;
+			a += ra;
+
+			// thin bright crescent where the drop focuses light, lower inside
+			float cr = Clamp(1.0f - Abs(d - 0.74f)*7.0f, 0.0f, 1.0f)*Clamp((yf - 0.2f)*1.8f, 0.0f, 1.0f);
+			r += (255.0f - r)*cr; g += (255.0f - g)*cr; b += (255.0f - b)*cr;
+			a += 0.6f*cr;
+
+			// small sharp specular highlight, upper left
+			float hx = xf + 0.3f, hy = yf + 0.4f;
+			float hl = Clamp(2.0f - (hx*hx + hy*hy)*90.0f, 0.0f, 1.0f);
+			r += (255.0f - r)*hl; g += (255.0f - g)*hl; b += (255.0f - b)*hl;
+			a += hl;
+
+			// soft edge
+			a = Clamp(a, 0.0f, 0.95f)*Clamp((1.0f - d)*8.0f, 0.0f, 1.0f);
+
+			px[0] = (uint8)Clamp(r, 0.0f, 255.0f);
+			px[1] = (uint8)Clamp(g, 0.0f, 255.0f);
+			px[2] = (uint8)Clamp(b, 0.0f, 255.0f);
+			px[3] = (uint8)(a*255.0f);
+		}
+	}
+
+	int32 width, height, depth, format;
+	RwImageFindRasterFormat(img, rwRASTERTYPETEXTURE, &width, &height, &depth, &format);
+	RwRaster *ras = RwRasterCreate(width, height, depth, format);
+	if(ras == nil){
+		RwImageDestroy(img);
+		return nil;
+	}
+	RwRasterSetFromImage(ras, img);
+	RwImageDestroy(img);
+	return RwTextureCreate(ras);
+}
+#endif
+
 RwBool
 CMBlur::MotionBlurOpen(RwCamera *cam)
 {
@@ -190,6 +273,13 @@ CMBlur::MotionBlurClose(void)
 	CPostFX::Close();
 #else
 	ms_bFrontBufferValid = false;
+#ifdef AMIGAOS
+	if(gpDropLensTex){
+		RwTextureDestroy(gpDropLensTex);
+		gpDropLensTex = nil;
+	}
+	gDropLensFailed = false;
+#endif
 	if(pFrontBuffer){
 		RwRasterDestroy(pFrontBuffer);
 		pFrontBuffer = nil;
@@ -714,6 +804,10 @@ CMBlur::OverlayRenderFx(RwCamera *cam, RwRaster *frontBuf)
 #endif
 			RwRenderStateSet(rwRENDERSTATESRCBLEND, (void*)rwBLENDSRCALPHA);
 			RwRenderStateSet(rwRENDERSTATEDESTBLEND, (void*)rwBLENDONE);
+#ifdef AMIGAOS
+			// without stencil this is just a hazy additive blob over the lens
+			if(frontBuf)
+#endif
 			RwIm2DRenderIndexedPrimitive(rwPRIMTYPETRILIST, verts, 4, Index, 6);
 
 			// The refraction/darkening pass textures the (stencil-masked) drop
@@ -748,6 +842,28 @@ CMBlur::OverlayRenderFx(RwCamera *cam, RwRaster *frontBuf)
 				}
 				RwIm2DRenderIndexedPrimitive(rwPRIMTYPETRILIST, verts, 4, Index, 6);
 			}
+#ifdef AMIGAOS
+			else if(!frontBuf){
+				if(gpDropLensTex == nil && !gDropLensFailed){
+					gpDropLensTex = CreateDropLensTexture(64);
+					gDropLensFailed = gpDropLensTex == nil;
+				}
+				if(gpDropLensTex){
+					bool blood = fxType[i] == FXTYPE_BLOOD1 || fxType[i] == FXTYPE_BLOOD2;
+					// the baked lens is bright; scale the time-cycle tint up so
+					// day stays near-neutral and night darkens the drop
+					int lr = Min(255, red*2), lg = Min(255, green*2), lb = Min(255, blue*2);
+					RwRenderStateSet(rwRENDERSTATETEXTURERASTER, RwTextureGetRaster(gpDropLensTex));
+					RwRenderStateSet(rwRENDERSTATETEXTUREFILTER, (void*)rwFILTERLINEAR);
+					RwRenderStateSet(rwRENDERSTATESRCBLEND, (void*)rwBLENDSRCALPHA);
+					RwRenderStateSet(rwRENDERSTATEDESTBLEND, (void*)rwBLENDINVSRCALPHA);
+					CreateImmediateModeData(cam, &fxRect[i], verts,
+						blood ? CRGBA(lr, lg/4, lb/4, 255) : CRGBA(lr, lg, lb, 255),
+						0.0f, 0.0f, 0.0f, 0.0f, fxZ[i], true);
+					RwIm2DRenderIndexedPrimitive(rwPRIMTYPETRILIST, verts, 4, Index, 6);
+				}
+			}
+#endif
 			break;
 		}
 		case FXTYPE_SPLASH1:
@@ -817,17 +933,23 @@ CMBlur::OverlayRenderFx(RwCamera *cam, RwRaster *frontBuf)
 		RwRenderStateSet(rwRENDERSTATEDESTBLEND, (void*)rwBLENDONE);
 
 		// Draw drops
+		int waterAlpha = 192;
+#ifdef AMIGAOS
+		// keep the additive drip faint over the lens, or it turns milky
+		if(gpDropLensTex && !frontBuf)
+			waterAlpha = 56;
+#endif
 		RwRenderStateSet(rwRENDERSTATETEXTURERASTER, gpRainDripRaster[0]);
 		for(int i = 0; i < pBufVertCount; i++)
 			if(fxType[i] == FXTYPE_WATER1 || fxType[i] == FXTYPE_BLOOD1){
-				CreateImmediateModeData(cam, &fxRect[i], verts, CRGBA(red, green, blue, fxType[i] == FXTYPE_BLOOD1 ? 255 : 192),
+				CreateImmediateModeData(cam, &fxRect[i], verts, CRGBA(red, green, blue, fxType[i] == FXTYPE_BLOOD1 ? 255 : waterAlpha),
 					0.0f, 0.0f, 0.0f, 0.0f, fxZ[i], true);
 				RwIm2DRenderIndexedPrimitive(rwPRIMTYPETRILIST, verts, 4, Index, 6);
 			}
 		RwRenderStateSet(rwRENDERSTATETEXTURERASTER, gpRainDripRaster[1]);
 		for(int i = 0; i < pBufVertCount; i++)
 			if(fxType[i] == FXTYPE_WATER2 || fxType[i] == FXTYPE_BLOOD2){
-				CreateImmediateModeData(cam, &fxRect[i], verts, CRGBA(red, green, blue, fxType[i] == FXTYPE_BLOOD2 ? 255 : 192),
+				CreateImmediateModeData(cam, &fxRect[i], verts, CRGBA(red, green, blue, fxType[i] == FXTYPE_BLOOD2 ? 255 : waterAlpha),
 					0.0f, 0.0f, 0.0f, 0.0f, fxZ[i], true);
 				RwIm2DRenderIndexedPrimitive(rwPRIMTYPETRILIST, verts, 4, Index, 6);
 			}
@@ -842,6 +964,11 @@ CMBlur::OverlayRenderFx(RwCamera *cam, RwRaster *frontBuf)
 
 		// Darken the water drops
 		int alpha = 192*0.5f;
+#ifdef AMIGAOS
+		// the baked lens already has its own rim; a full darken pass dulls it
+		if(gpDropLensTex && !frontBuf)
+			alpha /= 4;
+#endif
 		RwRenderStateSet(rwRENDERSTATESRCBLEND, (void*)rwBLENDSRCALPHA);
 		RwRenderStateSet(rwRENDERSTATEDESTBLEND, (void*)rwBLENDINVSRCALPHA);
 
