@@ -2586,6 +2586,8 @@ amigaApplyRwOptions(void)
 	o.matfx        = f.matFx;
 	o.windowed     = amigaWindowed;
 	o.directFetch  = f.directFetch;
+	o.hwDxt        = amigaEnvBool("REVC_MINI_HWDXT", 1);
+	o.gpuMatfx     = amigaEnvBool("REVC_MINI_GPUMATFX", 1);
 	rwminiSetOptions(&o);
 	// Collect librw per-pass render stats only while the profiler runs; the
 	// overlay pulls a snapshot each frame through plat::MiniStats. The librw
