@@ -102,6 +102,8 @@ resolution mainly helps with fill cost.
 | `REVC_DIRECT` | off | Experimental fast path for `minigl.library` 30.x with the VideoCore.card 2.0 backend. Requires `REVC_VERTEXARRAY=1`; it has no effect with immediate mode and does not cover skinned geometry, 2D/3D drawing or MatFX. Leave it off with 29.x libraries. |
 | `REVC_CLEAR` | off | Clear the colour buffer each frame. The performance effect depends on the graphics driver; test on your own setup. |
 | `REVC_MATFX` | on | Vehicle body reflections (MatFX environment mapping). Set `0` for a matte look or to reduce rendering cost. |
+| `REVC_MINI_HWDXT` | on | Upload DXT1-5 textures compressed (`glCompressedTexImage2D`) when `minigl.library` advertises `GL_EXT_texture_compression_s3tc`, instead of decoding them on the CPU. Set `0` for the CPU decode. |
+| `REVC_MINI_GPUMATFX` | on | Light MatFX geometry (vehicle bodies) and its env-map reflection pass on the GPU instead of the CPU. Set `0` for the CPU lighting. |
 
 ---
 
